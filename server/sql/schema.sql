@@ -231,7 +231,7 @@ create policy "device sync logs select own"
     )
   );
 
--- Leaderboard can be public read if you want rankings visible.
 drop policy if exists "leaderboard public read" on public.leaderboard_daily;
-create policy "leaderboard public read"
-  on public.leaderboard_daily for select using (true);
+drop policy if exists "leaderboard users can read own rows" on public.leaderboard_daily;
+create policy "leaderboard users can read own rows"
+  on public.leaderboard_daily for select using (auth.uid() = user_id);

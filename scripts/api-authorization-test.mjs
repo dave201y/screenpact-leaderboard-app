@@ -79,7 +79,7 @@ async function run() {
     await waitForServer(() => serverOutput.trim());
     const checks = [];
 
-    for (const path of ["/api/my-stats", "/api/profile", "/api/settings", "/api/privacy"]) {
+    for (const path of ["/api/my-stats", "/api/profile", "/api/settings", "/api/privacy", "/api/leaderboard"]) {
       const { response } = await request(path);
       assert(response.status === 401, `${path} should reject unauthenticated access, got ${response.status}`);
       checks.push(`${path} auth guard`);
@@ -117,6 +117,10 @@ async function run() {
     const ownerCookie = cookieHeader(ownerLogin.response);
     const ownerCsrf = cookieValue(ownerLogin.response, "screenpact.csrf");
     assert(ownerCookie && ownerCsrf, "Owner login should establish session and CSRF cookies");
+
+    const missingGroup = await request("/api/leaderboard", { headers: { Cookie: ownerCookie } });
+    assert(missingGroup.response.status === 400, "Leaderboard requires a valid group ID");
+    checks.push("leaderboard rejects missing group ID");
 
     const csrfRejected = await request("/api/settings", {
       method: "PUT",

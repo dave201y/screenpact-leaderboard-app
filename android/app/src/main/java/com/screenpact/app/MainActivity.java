@@ -9,5 +9,12 @@ public class MainActivity extends BridgeActivity {
 	public void onCreate(Bundle savedInstanceState) {
 		registerPlugin(ScreenTimePlugin.class);
 		super.onCreate(savedInstanceState);
+		ScreenTimeSyncWorker.schedule(this);
+	}
+
+	@Override
+	public void onResume() {
+		super.onResume();
+		ScreenTimeSyncWorker.syncNow(this);
 	}
 }

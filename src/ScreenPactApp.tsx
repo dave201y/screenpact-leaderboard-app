@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, ChevronRight, Clock3, Copy, Eye, EyeOff, Flame, Link, Pencil, Pin, Plus, RefreshCw, Settings, Shield, Smartphone, Target, Trophy, User, Users, Wifi, WifiOff } from "lucide-react";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { DEFAULT_GOAL, formatMinutes, validateGroupName } from "./lib";
@@ -17,11 +17,7 @@ type DataSource = "mock" | "supabase";
 
 const CURRENT_USER_ID = "jamie";
 const GROUP_STORAGE_KEY = "screenpact.groups";
-let groups: Group[] = [
-  { id: "study", name: "Study Squad", note: "Your focused friends", code: "STUDY42", adminId: CURRENT_USER_ID },
-  { id: "roomies", name: "Roomies", note: "Less scroll, more hangs", code: "ROOMIES", adminId: CURRENT_USER_ID },
-  { id: "book", name: "Book Club", note: "Read more together", code: "BOOKCLUB", adminId: CURRENT_USER_ID },
-];
+let groups: Group[] = [];
 
 const memberSets: Record<string, Member[]> = {
   study: [
@@ -67,9 +63,16 @@ const LOCK_IN_PHRASES = [
   "Locked in — one more sprint.",
 ];
 
+let activeCsrfToken: string | null = null;
+
+function setActiveCsrfToken(token: unknown) {
+  activeCsrfToken = typeof token === "string" && token ? token : null;
+}
+
 function csrfHeaders(): Record<string, string> {
-  const token = document.cookie.split("; ").find((cookie) => cookie.startsWith("screenpact.csrf="))?.split("=")[1];
-  return token ? { "X-CSRF-Token": decodeURIComponent(token) } : {};
+  const cookieToken = document.cookie.split("; ").find((cookie) => cookie.startsWith("screenpact.csrf="))?.split("=")[1];
+  const token = activeCsrfToken || (cookieToken ? decodeURIComponent(cookieToken) : null);
+  return token ? { "X-CSRF-Token": token } : {};
 }
 
 function describeError(error: unknown, fallback: string): string {
@@ -118,29 +121,38 @@ function mapApiMembers(rows: ApiMember[]): Member[] {
   }));
 }
 
-function Leaderboard({ members, source, loading, error, onRetry, pinnedId, onPin, lockInPing, onLockIn, onGoStats }: { members: Member[]; source: DataSource | null; loading: boolean; error: string | null; onRetry: () => void; pinnedId: string; onPin: (id: string) => void; lockInPing: string | null; onLockIn: () => void; onGoStats: () => void }) {
+function Leaderboard({ members, source, loading, error, onRetry, groupName, lockInPing, onLockIn, onGoStats, onGoGroups }: { members: Member[]; source: DataSource | null; loading: boolean; error: string | null; onRetry: () => void; groupName?: string; lockInPing: string | null; onLockIn: () => void; onGoStats: () => void; onGoGroups: () => void }) {
   const winner = members[0];
   const [countdown, setCountdown] = useState("");
   useEffect(() => { const update = () => { const now = new Date(); const end = new Date(now); end.setHours(24, 0, 0, 0); const seconds = Math.max(0, Math.floor((end.getTime() - now.getTime()) / 1000)); setCountdown(`${String(Math.floor(seconds / 3600)).padStart(2, "0")}:${String(Math.floor((seconds % 3600) / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`); }; update(); const timer = window.setInterval(update, 30000); return () => window.clearInterval(timer); }, []);
   const rank = members.findIndex((member) => member.you) + 1;
-  if (loading) return <div className="screen"><div className="group-heading"><div><div className="eyebrow">Live data</div><h1>Today’s leaderboard</h1></div><div className="countdown"><Clock3 size={15} /><b>{countdown}</b></div></div><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status" aria-live="polite">{lockInPing}</div>}</div><Card><div className="auth-loading" role="status"><span className="auth-spinner" /> Loading today’s standings...</div></Card></div>;
-  if (error) return <div className="screen"><div className="group-heading"><div><div className="eyebrow">Live data unavailable</div><h1>Today’s leaderboard</h1></div></div><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status" aria-live="polite">{lockInPing}</div>}</div><Card><div className="notice notice-error" role="alert"><Wifi size={17} /><span>{error}</span></div><Button variant="secondary" onClick={onRetry}>Retry</Button></Card></div>;
-  if (!members.length) return <div className="screen"><div className="group-heading"><div><div className="eyebrow">No data yet</div><h1>Today’s leaderboard</h1></div><div className="countdown"><Clock3 size={15} /><b>{countdown}</b></div></div><Card><div className="empty-state"><Target size={20} /><h2>No usage synced yet</h2><p>Connect a device and sync today’s summary to populate the leaderboard.</p><Button onClick={onGoStats}>Go to My Stats</Button></div></Card></div>;
-  return <div className="screen"><div className="group-heading"><div><div className="eyebrow">{source === "supabase" ? "Live data" : "Demo data"} · {members.length} members</div><h1>Today’s leaderboard</h1></div><div className="countdown"><Clock3 size={15} /><b>{countdown}</b></div></div><div className="group-context"><span>Lower screen time ranks higher</span><button onClick={() => onPin("leaderboard")}><Pin size={13} />{pinnedId === "leaderboard" ? "Pinned" : "Pin to home"}</button></div><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status" aria-live="polite">{lockInPing}</div>}</div><Card className="winner-card"><div className="winner-label"><Trophy size={16} /> {source === "supabase" ? "Today’s quiet champion" : "Sample quiet champion"}</div><div className="winner-content"><Avatar member={winner} size="xl" online={source === "supabase"} /><div><h2>{winner.you ? "You’re in the lead" : `${winner.name}’s in the lead`}</h2><p>Just {formatMinutes(winner.minutes)} today.</p></div></div><div className="winner-footer"><span>Keep it up, {winner.name}</span><Badge tone="amber"><Flame size={12} /> {source === "supabase" ? "Live ranking" : "Demo ranking"}</Badge></div></Card><div className="section-heading"><div><h2>Today’s standings</h2><p>{source === "supabase" ? "Synced from the ScreenPact API" : "Sample data from the demo API"}</p></div><DataBadge source={source} /></div><div className="leader-list">{members.map((member, index) => <div className={`leader-row ${member.you ? "is-you" : ""}`} key={`${member.name}-${index}`}><strong className="rank">{index + 1}</strong><Avatar member={member} /><div className="member-main"><div className="member-name">{member.name} {member.you && <Badge>You</Badge>}</div><div className="member-app">{member.app} · most used</div></div><div className="member-score"><strong>{formatMinutes(member.minutes)}</strong><span className={`trend trend-${member.trend}`}>{member.trend === "down" ? <ArrowDown size={12} /> : member.trend === "up" ? <ArrowUp size={12} /> : "-"}{member.delta}m</span></div></div>)}</div>{rank > 0 && <div className="encouragement"><Target size={20} /><p><strong>You’re currently #{rank}.</strong><br />A small offline break could move you up.</p></div>}</div>;
+  if (loading) return <div className="screen"><div className="group-heading"><div><div className="eyebrow">Live data</div><h1>{groupName || "Today’s leaderboard"}</h1></div><div className="countdown"><Clock3 size={15} /><b>{countdown}</b></div></div><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status" aria-live="polite">{lockInPing}</div>}</div><Card><div className="auth-loading" role="status"><span className="auth-spinner" /> Loading today’s standings...</div></Card></div>;
+  if (error) return <div className="screen"><div className="group-heading"><div><div className="eyebrow">Live data unavailable</div><h1>{groupName || "Today’s leaderboard"}</h1></div></div><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status" aria-live="polite">{lockInPing}</div>}</div><Card><div className="notice notice-error" role="alert"><Wifi size={17} /><span>{error}</span></div><Button variant="secondary" onClick={onRetry}>Retry</Button></Card></div>;
+  if (!members.length) return <div className="screen"><div className="group-heading"><div><div className="eyebrow">No data yet</div><h1>{groupName || "Today’s leaderboard"}</h1></div><div className="countdown"><Clock3 size={15} /><b>{countdown}</b></div></div><Card><div className="empty-state"><Target size={20} /><h2>{groupName ? "No usage synced yet" : "Find your group"}</h2><p>{groupName ? "Rankings appear after group members sync today’s screen time." : "Create or join a group to see its rankings."}</p><Button onClick={groupName ? onGoStats : onGoGroups}>{groupName ? "Go to My Stats" : "Go to Groups"}</Button></div></Card><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status">{lockInPing}</div>}</div></div>;
+  return <div className="screen"><div className="group-heading"><div><div className="eyebrow">{source === "supabase" ? "Live data" : "Demo data"} · {members.length} members</div><h1>{groupName || "Today’s leaderboard"}</h1></div><div className="countdown"><Clock3 size={15} /><b>{countdown}</b></div></div><div className="group-context"><span>Lower screen time ranks higher</span><button onClick={onGoGroups}>Switch group <ChevronRight size={14} /></button></div><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status" aria-live="polite">{lockInPing}</div>}</div><Card className="winner-card"><div className="winner-label"><Trophy size={16} /> {source === "supabase" ? "Today’s quiet champion" : "Sample quiet champion"}</div><div className="winner-content"><Avatar member={winner} size="xl" online={source === "supabase"} /><div><h2>{winner.you ? "You’re in the lead" : `${winner.name}’s in the lead`}</h2><p>Just {formatMinutes(winner.minutes)} today.</p></div></div><div className="winner-footer"><span>Keep it up, {winner.name}</span><Badge tone="amber"><Flame size={12} /> {source === "supabase" ? "Live ranking" : "Demo ranking"}</Badge></div></Card><div className="section-heading"><div><h2>Today’s standings</h2><p>{source === "supabase" ? "Synced from the ScreenPact API" : "Sample data from the demo API"}</p></div><DataBadge source={source} /></div><div className="leader-list">{members.map((member, index) => <div className={`leader-row ${member.you ? "is-you" : ""}`} key={`${member.name}-${index}`}><strong className="rank">{index + 1}</strong><Avatar member={member} /><div className="member-main"><div className="member-name">{member.name} {member.you && <Badge>You</Badge>}</div><div className="member-app">{member.app} · most used</div></div><div className="member-score"><strong>{formatMinutes(member.minutes)}</strong><span className={`trend trend-${member.trend}`}>{member.trend === "down" ? <ArrowDown size={12} /> : member.trend === "up" ? <ArrowUp size={12} /> : "-"}{member.delta}m</span></div></div>)}</div>{rank > 0 && <div className="encouragement"><Target size={20} /><p><strong>You’re currently #{rank}.</strong><br />A small offline break could move you up.</p></div>}</div>;
 }
 
 function parseMinutes(value: string): number { const hours = Number(value.match(/(\d+)h/)?.[1] || 0); const minutes = Number(value.match(/(\d+)m/)?.[1] || 0); return hours * 60 + minutes; }
 
 type CollectorState = { isPaired?: boolean; hasPendingSync?: boolean; pendingSyncRetryAt?: number; hasUsageAccess?: boolean };
-type ScreenTimePlugin = { getCollectorState: () => Promise<CollectorState>; retryPendingSync: () => Promise<{ pending?: boolean; date?: string }> };
+type ScreenTimePlugin = {
+  getCollectorState: () => Promise<CollectorState>;
+  retryPendingSync: () => Promise<{ pending?: boolean; date?: string }>;
+  syncTodayUsage: () => Promise<{ ok: boolean; synced?: boolean; queued?: boolean; retryAt?: number }>;
+  storePairingCredentials: (options: { deviceId: string; deviceToken: string }) => Promise<{ paired: boolean }>;
+  updatePermissionStatus: (options: { status: "requested" }) => Promise<{ ok: boolean }>;
+  openUsageAccessSettings: () => Promise<{ opened: boolean }>;
+};
 const ScreenTime = registerPlugin<ScreenTimePlugin>("ScreenTime");
 
-function SyncStatus() {
+function SyncStatus({ onUpload }: { onUpload: () => void }) {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [collector, setCollector] = useState<CollectorState | null>(null);
   const [loading, setLoading] = useState(true);
   const [retrying, setRetrying] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [syncMessage, setSyncMessage] = useState("");
   const native = Capacitor.isNativePlatform();
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -161,12 +173,43 @@ function SyncStatus() {
     }
   }, [native]);
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    window.addEventListener("focus", refreshWhenVisible);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.removeEventListener("focus", refreshWhenVisible);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [refresh]);
+  const syncNow = async () => {
+    setSyncing(true);
+    setError(null);
+    setSyncMessage("");
+    try {
+      const result = await ScreenTime.syncTodayUsage();
+      if (result.queued) {
+        setSyncMessage("No connection yet. The summary is queued and will retry automatically.");
+      } else {
+        setSyncMessage("Today’s phone usage synced.");
+        onUpload();
+      }
+      await refresh();
+    } catch (syncError) {
+      setError(syncError instanceof Error ? syncError.message : "Could not sync phone usage.");
+    } finally {
+      setSyncing(false);
+    }
+  };
   const retry = async () => {
     setRetrying(true);
     setError(null);
     try {
-      await ScreenTime.retryPendingSync();
+      const result = await ScreenTime.retryPendingSync();
       await refresh();
+      if (result.pending === false) onUpload();
     } catch (retryError) {
       setError(retryError instanceof Error ? retryError.message : "Retry is not available yet");
     } finally {
@@ -175,24 +218,152 @@ function SyncStatus() {
   };
   const pending = Boolean(collector?.hasPendingSync);
   const retryAt = collector?.pendingSyncRetryAt ? new Date(collector.pendingSyncRetryAt) : null;
-  return <Card className="sync-status-card"><div className="section-heading"><div><h2>Sync status</h2><p>{loading ? "Checking connected devices..." : lastSyncedAt ? `Last upload ${new Date(lastSyncedAt).toLocaleString()}` : "No completed upload yet"}</p></div><Smartphone size={19} /></div>{pending ? <div className="notice notice-error" role="status"><RefreshCw size={17} /><span>Upload waiting to retry{retryAt && retryAt > new Date() ? ` after ${retryAt.toLocaleTimeString()}` : " now"}.</span></div> : <div className="notice" role="status"><Check size={17} /><span>{collector?.hasUsageAccess === false ? "Usage Access is off. Allow it on your phone before syncing." : collector?.isPaired ? "Device connected and ready." : lastSyncedAt ? "Your latest summary is on the server." : "Connect a device to start syncing."}</span></div>}{error && <div className="notice notice-error" role="alert"><Wifi size={17} /><span>{error}</span></div>}{pending && <Button variant="secondary" icon={<RefreshCw size={15} />} disabled={retrying} onClick={() => void retry()}>{retrying ? "Retrying..." : "Retry upload"}</Button>}{!pending && <Button variant="secondary" icon={<RefreshCw size={15} />} disabled={loading} onClick={() => void refresh()}>Refresh status</Button>}</Card>;
+  return <Card className="sync-status-card"><div className="section-heading"><div><h2>Sync status</h2><p>{loading ? "Checking connected devices..." : lastSyncedAt ? `Last upload ${new Date(lastSyncedAt).toLocaleString()}` : "No completed upload yet"}</p></div><Smartphone size={19} /></div>{pending ? <div className="notice notice-error" role="status"><RefreshCw size={17} /><span>Upload waiting to retry{retryAt && retryAt > new Date() ? ` after ${retryAt.toLocaleTimeString()}` : " now"}.</span></div> : <div className="notice" role="status"><Check size={17} /><span>{collector?.hasUsageAccess === false ? "Usage Access is off. Allow it on your phone before syncing." : collector?.isPaired ? "Device connected and ready." : lastSyncedAt ? "Your latest summary is on the server." : "Connect a device to start syncing."}</span></div>}{error && <div className="notice notice-error" role="alert"><Wifi size={17} /><span>{error}</span></div>}{syncMessage && <div className="notice" role="status">{syncMessage}</div>}{collector?.isPaired && collector.hasUsageAccess === false && <Button variant="secondary" block onClick={() => void ScreenTime.openUsageAccessSettings()}>Allow Usage Access</Button>}{collector?.isPaired && collector.hasUsageAccess && <Button variant="primary" block disabled={syncing} icon={<RefreshCw size={15} />} onClick={() => void syncNow()}>{syncing ? "Syncing phone usage..." : "Sync now"}</Button>}{pending && <Button variant="secondary" icon={<RefreshCw size={15} />} disabled={retrying} onClick={() => void retry()}>{retrying ? "Retrying..." : "Retry upload"}</Button>}{!pending && <Button variant="secondary" icon={<RefreshCw size={15} />} disabled={loading} onClick={() => void refresh()}>Refresh status</Button>}</Card>;
 }
 
-function Stats({ stats, goal, loading, error, onRetry }: { stats: { metrics: { today: string; weeklyAvg: string; groupRank: string; bestDay: string }; dayMins: number[]; apps: Array<{ name: string; mins: number; icon?: string; percent?: number }>; source: "mock" | "supabase" }; goal: number; loading: boolean; error: string | null; onRetry: () => void }) { if (loading) return <div className="screen"><Card><div className="auth-loading" role="status"><span className="auth-spinner" /> Loading your stats...</div></Card></div>; if (error) return <div className="screen"><Card><div className="notice notice-error" role="alert"><Wifi size={17} /><span>{error}</span></div><Button variant="secondary" onClick={onRetry}>Retry</Button></Card></div>; const today = parseMinutes(stats.metrics.today); const weeklyDays = stats.dayMins.length ? stats.dayMins : []; const best = weeklyDays.length ? Math.min(...weeklyDays) : today; const average = weeklyDays.length ? Math.round(weeklyDays.reduce((sum, day) => sum + day, 0) / weeklyDays.length) : today; const goalsMet = weeklyDays.length ? weeklyDays.filter((day) => day <= goal).length : today <= goal ? 1 : 0; const topApp = stats.source === "supabase" ? stats.apps.find((app) => app.mins > 0) : undefined; return <div className="screen"><ScreenHeader eyebrow="Your week" title="Small wins, adding up." subtitle={stats.source === "supabase" ? "Live usage from your ScreenPact account." : "Demo usage is shown until a device syncs real data."} /><SyncStatus />{topApp ? <Card className="top-app-card"><div className="section-heading"><div><h2>Most-used app today</h2><p>Based on your permitted usage summary.</p></div><Badge tone="teal">{topApp.percent || 0}%</Badge></div><div className="top-app-row"><span className="top-app-icon">{topApp.icon || "📱"}</span><div><strong>{topApp.name}</strong><span>{formatMinutes(topApp.mins)} today</span></div></div></Card> : <Card><div className="empty-state"><Smartphone size={20} /><h2>No real app usage yet</h2><p>Allow Usage Access on your phone and sync a summary to see your most-used app.</p></div></Card>}<Card className="hero-stat"><div className="stat-top"><div><span>Today’s screen time</span><strong>{stats.metrics.today}</strong></div><DataBadge source={stats.source} /></div><div className="goal-copy"><span>Daily goal</span><span>{formatMinutes(today)} of {formatMinutes(goal)}</span></div><Progress value={Math.min(100, Math.round((today / goal) * 100))} label="Daily goal progress" /><p>{formatMinutes(Math.max(0, goal - today))} left in your daily pact</p></Card><div className="stat-grid"><Card><span>Weekly average</span><strong>{stats.metrics.weeklyAvg || formatMinutes(average)}</strong><small>Across synced days</small></Card><Card><span>Group rank</span><strong>{stats.metrics.groupRank || "-"}</strong><small>Current rank</small></Card><Card><span>Best day</span><strong>{stats.metrics.bestDay || formatMinutes(best)}</strong><small>Lowest synced total</small></Card><Card><span>Goals met</span><strong>{goalsMet} of {weeklyDays.length || 1}</strong><small>Synced days</small></Card></div></div>; }
+function Stats({ stats, goal, loading, error, onRetry, onUpload }: { stats: { metrics: { today: string; weeklyAvg: string; groupRank: string; bestDay: string }; dayMins: number[]; apps: Array<{ name: string; mins: number; icon?: string; percent?: number }>; source: "mock" | "supabase" }; goal: number; loading: boolean; error: string | null; onRetry: () => void; onUpload: () => void }) { if (loading) return <div className="screen"><Card><div className="auth-loading" role="status"><span className="auth-spinner" /> Loading your stats...</div></Card></div>; if (error) return <div className="screen"><Card><div className="notice notice-error" role="alert"><Wifi size={17} /><span>{error}</span></div><Button variant="secondary" onClick={onRetry}>Retry</Button></Card></div>; const today = parseMinutes(stats.metrics.today); const weeklyDays = stats.dayMins.length ? stats.dayMins : []; const best = weeklyDays.length ? Math.min(...weeklyDays) : today; const average = weeklyDays.length ? Math.round(weeklyDays.reduce((sum, day) => sum + day, 0) / weeklyDays.length) : today; const goalsMet = weeklyDays.length ? weeklyDays.filter((day) => day <= goal).length : today <= goal ? 1 : 0; const topApp = stats.source === "supabase" ? stats.apps.find((app) => app.mins > 0) : undefined; return <div className="screen"><ScreenHeader eyebrow="Your week" title="Small wins, adding up." subtitle={stats.source === "supabase" ? "Live usage from your ScreenPact account." : "Demo usage is shown until a device syncs real data."} /><SyncStatus onUpload={onUpload} />{topApp ? <Card className="top-app-card"><div className="section-heading"><div><h2>Most-used app today</h2><p>Based on your permitted usage summary.</p></div><Badge tone="teal">{topApp.percent || 0}%</Badge></div><div className="top-app-row"><span className="top-app-icon">{topApp.icon || "📱"}</span><div><strong>{topApp.name}</strong><span>{formatMinutes(topApp.mins)} today</span></div></div></Card> : <Card><div className="empty-state"><Smartphone size={20} /><h2>No real app usage yet</h2><p>Allow Usage Access on your phone and sync a summary to see your most-used app.</p></div></Card>}<Card className="hero-stat"><div className="stat-top"><div><span>Today’s screen time</span><strong>{stats.metrics.today}</strong></div><DataBadge source={stats.source} /></div><div className="goal-copy"><span>Daily goal</span><span>{formatMinutes(today)} of {formatMinutes(goal)}</span></div><Progress value={Math.min(100, Math.round((today / goal) * 100))} label="Daily goal progress" /><p>{formatMinutes(Math.max(0, goal - today))} left in your daily pact</p></Card><div className="stat-grid"><Card><span>Weekly average</span><strong>{stats.metrics.weeklyAvg || formatMinutes(average)}</strong><small>Across synced days</small></Card><Card><span>Group rank</span><strong>{stats.metrics.groupRank || "-"}</strong><small>Current rank</small></Card><Card><span>Best day</span><strong>{stats.metrics.bestDay || formatMinutes(best)}</strong><small>Lowest synced total</small></Card><Card><span>Goals met</span><strong>{goalsMet} of {weeklyDays.length || 1}</strong><small>Synced days</small></Card></div></div>; }
 
 type DeviceSummaryRow = { id: string | number; name: string; platform: string; permissionStatus?: string; lastSyncedAt?: string | null };
 function DeviceSummary() {
   const [devices, setDevices] = useState<DeviceSummaryRow[]>([]);
-  const [pairingCode, setPairingCode] = useState<{ code: string; expiresAt: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const load = async () => { setLoading(true); setError(null); try { const response = await fetch("/api/devices", { credentials: "include" }); const body = await response.json().catch(() => ({})); if (!response.ok) throw new Error(body.error || "Could not load devices"); setDevices(Array.isArray(body.devices) ? body.devices : []); setPairingCode(body.pairingCode || null); } catch (deviceError) { setError(describeError(deviceError, "Could not load devices")); } finally { setLoading(false); } };
-  useEffect(() => { void load(); }, []);
-  const generate = async () => { setError(null); try { const response = await fetch("/api/devices/pairing-code", { method: "POST", credentials: "include", headers: csrfHeaders() }); const body = await response.json().catch(() => ({})); if (!response.ok) throw new Error(body.error || "Could not generate pairing code"); setPairingCode(body.pairingCode); } catch (deviceError) { setError(describeError(deviceError, "Could not generate pairing code")); } };
-  return <Card className="device-list"><div className="section-heading"><div><h2>Connected devices</h2><p>Phones that upload usage summaries</p></div><Smartphone size={19} /></div>{loading ? <div className="auth-loading" role="status"><span className="auth-spinner" /> Loading devices...</div> : devices.length ? devices.map((device) => <div className="device-row" key={device.id}><span className="row-icon blue"><Smartphone size={19} /></span><div><strong>{device.name}</strong><span>{device.platform} · {device.permissionStatus || "Usage Access unknown"} · {device.lastSyncedAt ? `Synced ${new Date(device.lastSyncedAt).toLocaleString()}` : "Never synced"}</span></div></div>) : <div className="empty-state"><Smartphone size={20} /><h2>No device paired yet</h2><p>Generate a pairing code and enter it in the ScreenPact Android app.</p></div>}{error && <div className="notice notice-error" role="alert"><Wifi size={17} /><span>{error}</span></div>}{pairingCode && <div className="invite-code"><div><span>Pairing code · expires {new Date(pairingCode.expiresAt).toLocaleTimeString()}</span><strong>{pairingCode.code}</strong></div></div>}<Button variant="secondary" block icon={<Link size={15} />} onClick={() => void generate()}>Generate pairing code</Button></Card>;
+  const [message, setMessage] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [collectorState, setCollectorState] = useState<CollectorState | null>(null);
+  const isAndroidApp = Capacitor.getPlatform() === "android";
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/devices", { credentials: "include" });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error || "Could not load devices.");
+      setDevices(Array.isArray(body.devices) ? body.devices : []);
+    } catch (error) {
+      setError(describeError(error, "Could not load devices."));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const refreshCollectorState = async () => {
+    if (!isAndroidApp) return;
+    try {
+      setCollectorState(await ScreenTime.getCollectorState());
+    } catch (error) {
+      setError(describeError(error, "Could not check phone status."));
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    void refreshCollectorState();
+    const refresh = () => {
+      if (document.visibilityState === "visible") void refreshCollectorState();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
+
+  const connectPhone = async () => {
+    if (connecting) return;
+    setConnecting(true);
+    setError(null);
+    setMessage("");
+    try {
+      const response = await fetch("/api/devices", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json", ...csrfHeaders() },
+        body: JSON.stringify({ name: "Android phone", platform: "android" }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || !body.device?.id || !body.deviceToken) throw new Error(body.error || "Could not connect this phone.");
+      await ScreenTime.storePairingCredentials({ deviceId: String(body.device.id), deviceToken: body.deviceToken });
+      setCollectorState(await ScreenTime.getCollectorState());
+      await ScreenTime.updatePermissionStatus({ status: "requested" });
+      await load();
+      await ScreenTime.openUsageAccessSettings();
+      setMessage("Turn on ScreenPact in Usage Access, then return here. Screen time will sync automatically.");
+    } catch (error) {
+      setError(describeError(error, "Could not connect this phone."));
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const openUsageAccess = async () => {
+    setError(null);
+    try {
+      await ScreenTime.updatePermissionStatus({ status: "requested" });
+      await ScreenTime.openUsageAccessSettings();
+    } catch (error) {
+      setError(describeError(error, "Could not open Usage Access settings."));
+    }
+  };
+
+  return (
+    <Card className="profile-section">
+      <h2>Connected devices</h2>
+      {loading ? (
+        <div className="auth-loading" role="status"><span className="auth-spinner" /> Loading devices…</div>
+      ) : error && devices.length === 0 ? (
+        <>
+          <div className="notice notice-error" role="alert">{error}</div>
+          <Button variant="secondary" onClick={() => void load()}>Retry</Button>
+        </>
+      ) : (
+        <>
+          {devices.length > 0 ? devices.map((device) => (
+            <div className="profile-detail" key={device.id}>
+              <span className="row-icon blue"><Smartphone size={19} aria-hidden="true" /></span>
+              <div>
+                <strong>{device.name}</strong>
+                <p>{device.platform} · {device.permissionStatus || "Usage Access unknown"}</p>
+                <p>{device.lastSyncedAt ? `Last synced ${new Date(device.lastSyncedAt).toLocaleString()}` : "No sync yet"}</p>
+              </div>
+            </div>
+          )) : !isAndroidApp && <p>Connect your Android phone from the ScreenPact app on that phone.</p>}
+          {isAndroidApp && (
+            <div className="profile-pairing-entry">
+              {!collectorState?.isPaired ? (
+                <>
+                  <p>Connect once to let ScreenPact read and sync this phone’s daily app usage.</p>
+                  <Button variant="primary" block disabled={connecting} onClick={() => void connectPhone()}>
+                    {connecting ? "Connecting…" : "Connect this phone"}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <div className="notice" role="status">
+                    {collectorState.hasUsageAccess
+                      ? "Connected. ScreenPact syncs screen time in the background."
+                      : "Connected. Allow Usage Access once to start screen-time syncing."}
+                  </div>
+                  {!collectorState.hasUsageAccess && (
+                    <Button variant="secondary" block onClick={() => void openUsageAccess()}>
+                      Allow Usage Access
+                    </Button>
+                  )}
+                </>
+              )}
+              {message && <div className="notice" role="status">{message}</div>}
+            </div>
+          )}
+          {error && devices.length > 0 && <div className="notice notice-error" role="alert">{error}</div>}
+        </>
+      )}
+    </Card>
+  );
 }
 
-function GroupSettings({ group, pinnedId, onSelect, onPin, onCreate, onJoin, onLeave, onRename }: { group: Group; pinnedId: string; onSelect: (id: string) => void; onPin: (id: string) => void; onCreate: (name: string) => Promise<GroupActionResult>; onJoin: (code: string) => Promise<GroupActionResult>; onLeave: () => Promise<GroupActionResult>; onRename: (groupId: string, rawName: string) => Promise<GroupActionResult> }) {
+function GroupSettings({ group, pinnedId, onSelect, onPin, onCreate, onJoin, onLeave, onRename }: { group?: Group; pinnedId: string; onSelect: (id: string) => void; onPin: (id: string) => void; onCreate: (name: string) => Promise<GroupActionResult>; onJoin: (code: string) => Promise<GroupActionResult>; onLeave: () => Promise<GroupActionResult>; onRename: (groupId: string, rawName: string) => Promise<GroupActionResult> }) {
   const [code, setCode] = useState("");
   const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -201,19 +372,56 @@ function GroupSettings({ group, pinnedId, onSelect, onPin, onCreate, onJoin, onL
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createDraft, setCreateDraft] = useState("");
-  const members = group.members || memberSets[group.id] || [];
-  const memberTotal = (candidate: Group) => candidate.members?.length ?? memberSets[candidate.id]?.length ?? candidate.memberCount ?? 0;
-  const leaveBlocked = Boolean(group.live && group.role === "owner");
+  const members = group ? (group.members || memberSets[group.id] || []).filter((member) => group.live || member.you) : [];
+  const memberTotal = (candidate: Group) => candidate.live ? candidate.members?.length ?? candidate.memberCount ?? 0 : (candidate.members || memberSets[candidate.id] || []).filter((member) => member.you).length;
+  const [confirmLeaveId, setConfirmLeaveId] = useState<string | null>(null);
   const dismiss = () => window.setTimeout(() => setNotice(null), 3500);
   const copy = async () => { try { await navigator.clipboard.writeText(group.code); setNotice({ type: "success", text: "Invite code copied." }); } catch { setNotice({ type: "error", text: "Copy was blocked. Select the code manually." }); } dismiss(); };
-  const join = async () => { const normalizedCode = code.trim().toUpperCase(); if (!normalizedCode) return; setBusy(true); const result = await onJoin(normalizedCode); setBusy(false); if (!result.ok) setNotice({ type: "error", text: result.error || "Could not join group." }); else { if (result.group) onSelect(result.group.id); setNotice({ type: "success", text: `Joined ${result.group?.name || "the group"}.` }); } setCode(""); dismiss(); };
+  const join = async () => {
+    const normalizedCode = code.trim().toUpperCase();
+    if (!normalizedCode || busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const result = await onJoin(normalizedCode);
+      if (!result.ok) {
+        setNotice({ type: "error", text: result.error || "Could not join group." });
+        return;
+      }
+      if (result.group) onSelect(result.group.id);
+      setCode((current) => current.trim().toUpperCase() === normalizedCode ? "" : current);
+      setNotice({ type: "success", text: `Joined ${result.group?.name || "the group"}.` });
+    } catch (error) {
+      setNotice({ type: "error", text: describeError(error, "Could not join group.") });
+    } finally {
+      setBusy(false);
+    }
+  };
   const create = async () => { if (!createDraft.trim()) return; setBusy(true); const result = await onCreate(createDraft.trim()); setBusy(false); if (!result.ok) { setNotice({ type: "error", text: result.error || "Could not create group." }); return; } if (result.group) { onSelect(result.group.id); setNotice({ type: "success", text: `Created ${result.group.name}.` }); } setCreateDraft(""); setCreating(false); dismiss(); };
   const beginRename = (candidate: Group) => { setEditingId(candidate.id); setNameDraft(candidate.name); setNameError(""); };
   const cancelRename = () => { setEditingId(null); setNameDraft(""); setNameError(""); };
   const saveRename = async (candidate: Group) => { setBusy(true); const result = await onRename(candidate.id, nameDraft); setBusy(false); if (result.ok === false) { setNameError(result.error || "Could not rename group."); return; } cancelRename(); };
-  const leave = async () => { setBusy(true); const result = await onLeave(); setBusy(false); setNotice(result.ok ? { type: "success", text: "You left the group." } : { type: "error", text: result.error || "Could not leave group." }); dismiss(); };
+  const leave = async () => {
+    if (!group || confirmLeaveId !== group.id || busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const result = await onLeave();
+      if (!result.ok) {
+        setNotice({ type: "error", text: result.error || "Could not leave group." });
+        return;
+      }
+      setConfirmLeaveId(null);
+      setNotice({ type: "success", text: `You left ${group.name}.` });
+    } catch (error) {
+      setNotice({ type: "error", text: describeError(error, "Could not leave group.") });
+    } finally {
+      setBusy(false);
+    }
+  };
   const nameIsUnchanged = editingId !== null && groups.find((candidate) => candidate.id === editingId)?.name === nameDraft.trim().replace(/\s+/g, " ");
-  return (<div className="screen"><ScreenHeader eyebrow={group.name} title="Group settings" subtitle="Manage your circle and invite a friend to join the pact." />{notice && <div className={`notice notice-${notice.type}`} role={notice.type === "error" ? "alert" : "status"}>{notice.type === "success" && <Check size={17} />}<span>{notice.text}</span></div>}<div className="section-heading"><div><h2>Your groups</h2><p>Switch or choose which group opens first</p></div></div><Card className="group-manager">{groups.map((candidate) => { const isEditing = editingId === candidate.id; const canRename = candidate.adminId === CURRENT_USER_ID; return <div className={`managed-group ${candidate.id === group.id ? "active" : ""}`} key={candidate.id}><div className="managed-main" role="button" tabIndex={isEditing ? -1 : 0} onClick={() => !isEditing && onSelect(candidate.id)} onKeyDown={(event) => { if (!isEditing && (event.key === "Enter" || event.key === " ")) onSelect(candidate.id); }}><span className="group-monogram">{candidate.name.split(" ").map((word) => word[0]).join("")}</span><span className="managed-copy">{isEditing ? <><input className="group-name-input" autoFocus maxLength={40} value={nameDraft} aria-label={`Rename ${candidate.name}`} onChange={(event) => { setNameDraft(event.target.value); setNameError(""); }} onKeyDown={(event) => { if (event.key === "Enter") void saveRename(candidate); if (event.key === "Escape") cancelRename(); }} /><small className="group-name-meta"><span>{nameDraft.length}/40</span>{nameError && <span className="group-name-error">{nameError}</span>}</small><span className="group-name-actions"><Button variant="primary" disabled={!nameDraft.trim() || nameIsUnchanged || busy} onClick={() => void saveRename(candidate)}>Save</Button><Button variant="secondary" disabled={busy} onClick={cancelRename}>Cancel</Button></span></> : <><strong>{candidate.name}</strong><small>{memberTotal(candidate)} members · {candidate.live ? "Synced to your account" : "This device only (demo)"}</small></>}</span></div>{canRename && !isEditing && <button className="rename-button" onClick={() => beginRename(candidate)} aria-label={`Rename ${candidate.name}`}><Pencil size={15} /></button>}<button className={`pin-button ${pinnedId === candidate.id ? "active" : ""}`} onClick={() => onPin(candidate.id)} aria-label={`Pin ${candidate.name}`}><Pin size={17} /></button></div>; })}</Card><div className="section-heading members-heading"><div><h2>Members</h2><p>{members.length} {members.length === 1 ? "person" : "people"}</p></div><Badge tone={group.live ? "teal" : "amber"}>{group.live ? "Live" : "Demo group"}</Badge></div>
+  if (!group) return <div className="screen"><ScreenHeader eyebrow="Groups" title="No groups yet" subtitle="Create a group or join one with an invite code." />{notice && <div className={`notice notice-${notice.type}`} role={notice.type === "error" ? "alert" : "status"}><span>{notice.text}</span></div>}<Card><h2>Join a group</h2><p className="card-subtitle">Enter an invite code from a friend.</p><div className="input-row"><input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} placeholder="Invite code" aria-label="Invite code" autoCapitalize="characters" autoCorrect="off" spellCheck={false} /><Button disabled={!code.trim() || busy} onClick={() => void join()}>{busy ? "Joining..." : "Join"}</Button></div></Card>{creating ? <Card><h2>Create a group</h2><div className="input-row"><input autoFocus value={createDraft} onChange={(event) => setCreateDraft(event.target.value)} maxLength={40} placeholder="Group name" /><Button disabled={!createDraft.trim() || busy} onClick={() => void create()}>{busy ? "Creating..." : "Create"}</Button></div><Button variant="secondary" onClick={() => { setCreating(false); setCreateDraft(""); }}>Cancel</Button></Card> : <Button variant="secondary" block icon={<Plus size={17} />} disabled={busy} onClick={() => setCreating(true)}>Create a new group</Button>}</div>;
+  return (<div className="screen"><ScreenHeader eyebrow={group.name} title="Group settings" subtitle="Manage your circle and invite a friend to join the pact." />{notice && <div className={`notice notice-${notice.type}`} role={notice.type === "error" ? "alert" : "status"}>{notice.type === "success" && <Check size={17} />}<span>{notice.text}</span></div>}<div className="section-heading"><div><h2>Your groups</h2><p>Switch or choose which group opens first</p></div></div><Card className="group-manager">{groups.map((candidate) => { const isEditing = editingId === candidate.id; const canRename = candidate.live ? candidate.role === "owner" : candidate.adminId === CURRENT_USER_ID; return <div className={`managed-group ${candidate.id === group.id ? "active" : ""}`} key={candidate.id}><div className="managed-main" role="button" tabIndex={isEditing ? -1 : 0} onClick={() => !isEditing && onSelect(candidate.id)} onKeyDown={(event) => { if (!isEditing && (event.key === "Enter" || event.key === " ")) onSelect(candidate.id); }}><span className="group-monogram">{candidate.name.split(" ").map((word) => word[0]).join("")}</span><span className="managed-copy">{isEditing ? <><input className="group-name-input" autoFocus maxLength={40} value={nameDraft} aria-label={`Rename ${candidate.name}`} onChange={(event) => { setNameDraft(event.target.value); setNameError(""); }} onKeyDown={(event) => { if (event.key === "Enter") void saveRename(candidate); if (event.key === "Escape") cancelRename(); }} /><small className="group-name-meta"><span>{nameDraft.length}/40</span>{nameError && <span className="group-name-error">{nameError}</span>}</small><span className="group-name-actions"><Button variant="primary" disabled={!nameDraft.trim() || nameIsUnchanged || busy} onClick={() => void saveRename(candidate)}>Save</Button><Button variant="secondary" disabled={busy} onClick={cancelRename}>Cancel</Button></span></> : <><strong>{candidate.name}</strong><small>{memberTotal(candidate)} members · {candidate.live ? "Synced to your account" : "This device only (demo)"}</small></>}</span></div>{canRename && !isEditing && <button className="rename-button" onClick={() => beginRename(candidate)} aria-label={`Rename ${candidate.name}`}><Pencil size={15} /></button>}<button className={`pin-button ${pinnedId === candidate.id ? "active" : ""}`} onClick={() => onPin(candidate.id)} aria-label={`Pin ${candidate.name}`} aria-pressed={pinnedId === candidate.id}><Pin size={17} /></button></div>; })}</Card><div className="section-heading members-heading"><div><h2>Members</h2><p>{members.length} {members.length === 1 ? "person" : "people"}</p></div><Badge tone={group.live ? "teal" : "amber"}>{group.live ? "Live" : "Demo group"}</Badge></div>
 
     <Card className="members-card">
       <ul className="member-list">
@@ -237,22 +445,121 @@ function GroupSettings({ group, pinnedId, onSelect, onPin, onCreate, onJoin, onL
       </ul>
     </Card>
 
-    <Card className="invite-card"><Link size={22} /><h2>Invite someone</h2><p>Your invite code is ready to share with {group.name}.</p><div className="invite-code"><div><span>Invite code</span><strong>{group.code}</strong></div><Button variant="secondary" icon={<Copy size={15} />} onClick={copy}>Copy</Button></div></Card><Card><h2>Join another group</h2><p className="card-subtitle">Enter an invite code.</p><div className="input-row"><input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} placeholder="e.g. BOOKCLUB" /><Button disabled={!code.trim() || busy} onClick={() => void join()}>{busy ? "Joining..." : "Join"}</Button></div></Card>{creating ? <Card><h2>Create a group</h2><div className="input-row"><input autoFocus value={createDraft} onChange={(event) => setCreateDraft(event.target.value)} maxLength={40} placeholder="Group name" /><Button disabled={!createDraft.trim() || busy} onClick={() => void create()}>{busy ? "Creating..." : "Create"}</Button></div><Button variant="secondary" onClick={() => { setCreating(false); setCreateDraft(""); }}>Cancel</Button></Card> : <Button variant="secondary" block icon={<Plus size={17} />} disabled={busy} onClick={() => setCreating(true)}>Create a new group</Button>}<Button variant="danger" block disabled={groups.length <= 1 || busy || leaveBlocked} onClick={() => void leave()}>{leaveBlocked ? "Owners can’t leave" : `Leave ${group.name}`}</Button>{(leaveBlocked || groups.length <= 1) && <p className="card-subtitle">{leaveBlocked ? "Owners can’t leave a live group yet." : "You need to keep at least one group."}</p>}</div>);
+    <Card className="invite-card"><Link size={22} /><h2>Invite someone</h2><p>Your invite code is ready to share with {group.name}.</p><div className="invite-code"><div><span>Invite code</span><strong>{group.code}</strong></div><Button variant="secondary" icon={<Copy size={15} />} onClick={copy}>Copy</Button></div></Card><Card><h2>Join another group</h2><p className="card-subtitle">Enter an invite code.</p><div className="input-row"><input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} placeholder="Invite code" aria-label="Invite code" autoCapitalize="characters" spellCheck={false} /><Button disabled={!code.trim() || busy} onClick={() => void join()}>{busy ? "Joining..." : "Join"}</Button></div></Card>{creating ? <Card><h2>Create a group</h2><div className="input-row"><input autoFocus value={createDraft} onChange={(event) => setCreateDraft(event.target.value)} maxLength={40} placeholder="Group name" /><Button disabled={!createDraft.trim() || busy} onClick={() => void create()}>{busy ? "Creating..." : "Create"}</Button></div><Button variant="secondary" onClick={() => { setCreating(false); setCreateDraft(""); }}>Cancel</Button></Card> : <Button variant="secondary" block icon={<Plus size={17} />} disabled={busy} onClick={() => setCreating(true)}>Create a new group</Button>}{confirmLeaveId === group.id ? (
+      <Card className="group-leave-confirm">
+        <h2>Leave {group.name}?</h2>
+        <p>{group.role === "owner" && group.live
+          ? "Another member will become the owner. If you’re the last member, the group will be deleted."
+          : "You’ll need an invite code to join again."}</p>
+        <div className="group-leave-actions">
+          <Button variant="secondary" disabled={busy} onClick={() => setConfirmLeaveId(null)}>Cancel</Button>
+          <Button variant="danger" disabled={busy} onClick={() => void leave()}>{busy ? "Leaving…" : "Leave group"}</Button>
+        </div>
+      </Card>
+    ) : (
+      <Button variant="secondary" disabled={busy} onClick={() => setConfirmLeaveId(group.id)}>Leave group</Button>
+    )}</div>);
 }
 
-function Profile({ goal, navigate, profile, loading, error }: { goal: number; navigate: (screen: Screen) => void; profile: ApiProfile | null; loading: boolean; error: string | null }) { if (loading) return <div className="screen"><Card><div className="auth-loading" role="status"><span className="auth-spinner" /> Loading your profile...</div></Card></div>; if (error || !profile) return <div className="screen"><Card><div className="notice notice-error" role="alert"><Wifi size={17} /><span>{error || "Profile data is unavailable."}</span></div><Button variant="secondary" onClick={() => window.location.reload()}>Retry</Button></Card></div>; return <div className="screen"><ScreenHeader eyebrow="Your profile" title="Profile" /><Card className="profile-card"><Avatar member={{ name: profile.displayName, tone: toTone(profile.avatar) }} size="xl" /><div><h2>{profile.displayName}</h2><p>Joined {profile.memberSince} · {profile.groupsCount} group{profile.groupsCount === 1 ? "" : "s"}</p><Badge tone="teal"><Target size={12} /> {profile.rank ? `Rank #${profile.rank}` : "Unranked"}</Badge></div><Button variant="secondary" icon={<Settings size={15} />} onClick={() => navigate("settings")}>Edit settings</Button></Card><button className="goal-card" onClick={() => navigate("settings")}><span className="row-icon teal"><Target size={20} /></span><span className="setting-copy"><span>Daily screen-time goal</span><strong>{formatMinutes(goal)}</strong><small>{profile.avgDailyMinutes ? `Average: ${formatMinutes(profile.avgDailyMinutes)}` : "No data yet"}</small></span></button><div className="section-heading"><div><h2>Achievements</h2><p>Milestones from your account</p></div></div><Card className="device-list">{profile.achievements.length ? profile.achievements.map((achievement) => <div className="device-row" key={`${achievement.label}-${achievement.value}`}><span className="row-icon teal"><Trophy size={19} /></span><div><strong>{achievement.label}</strong><span>{achievement.value}</span></div></div>) : <div className="empty-state"><Trophy size={20} /><h2>No achievements yet</h2><p>Keep syncing to unlock milestones.</p></div>}</Card><DeviceSummary /><Card className="privacy-card"><button onClick={() => navigate("settings")}><span className="row-icon blue"><Settings size={19} /></span><div><strong>App settings &amp; sign out</strong><span>Notifications, theme, goal, and sign out are in Settings.</span></div><ChevronRight size={18} /></button></Card></div>; }
+function Profile({
+  goal, navigate, profile, loading, error, onRetry,
+}: {
+  goal: number;
+  navigate: (screen: Screen) => void;
+  profile: ApiProfile | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="screen profile-screen">
+      <ScreenHeader title="Profile" />
+      {loading ? (
+        <Card><div className="auth-loading" role="status"><span className="auth-spinner" /> Loading your profile…</div></Card>
+      ) : error || !profile ? (
+        <Card>
+          <div className="notice notice-error" role="alert">{error || "Profile data is unavailable."}</div>
+          <Button variant="secondary" onClick={onRetry}>Retry</Button>
+        </Card>
+      ) : (
+        <>
+          <Card className="profile-identity">
+            <Avatar member={{ name: profile.displayName, tone: toTone(profile.avatar) }} size="xl" />
+            <div>
+              <h2>{profile.displayName}</h2>
+              <p>{profile.memberSince && `Joined ${profile.memberSince} · `}{profile.groupsCount} {profile.groupsCount === 1 ? "group" : "groups"}</p>
+              {profile.rank > 0 && <Badge tone="teal">Rank #{profile.rank}</Badge>}
+            </div>
+          </Card>
 
-function BottomNav({ screen, navigate }: { screen: Screen; navigate: (screen: Screen) => void }) { return <nav className="bottom-nav"><button className={screen === "leaderboard" ? "active" : ""} onClick={() => navigate("leaderboard")}><Users size={19} /><span>Groups</span></button><button className={screen === "stats" ? "active" : ""} onClick={() => navigate("stats")}><Clock3 size={19} /><span>My Stats</span></button><button className={screen === "group" ? "active" : ""} onClick={() => navigate("group")}><Settings size={19} /><span>Group Settings</span></button></nav>; }
+          <DeviceSummary />
+
+          <Card className="profile-section">
+            <h2>Achievements</h2>
+            {profile.achievements.length > 0 ? (
+              <ul className="profile-achievements">
+                {profile.achievements.map((achievement) => (
+                  <li className="profile-detail" key={`${achievement.label}-${achievement.value}`}>
+                    <span className="row-icon teal"><Trophy size={19} aria-hidden="true" /></span>
+                    <div><strong>{achievement.label}</strong><p>{achievement.value}</p></div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>Sync screen time to start earning milestones.</p>
+            )}
+          </Card>
+        </>
+      )}
+      <div className="profile-shortcuts">
+        <button type="button" className="profile-shortcut" onClick={() => navigate("settings")}>
+          <span className="row-icon teal"><Target size={19} aria-hidden="true" /></span>
+          <span><strong>Daily screen-time goal</strong><small>{formatMinutes(goal)} per day</small></span>
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const mainDestinations = [
+  { screen: "leaderboard", label: "Ranks", icon: Trophy },
+  { screen: "stats", label: "My Stats", icon: Clock3 },
+  { screen: "group", label: "Groups", icon: Users },
+  { screen: "profile", label: "Profile", icon: User },
+  { screen: "settings", label: "Settings", icon: Settings },
+] as const;
+
+function BottomNav({ screen, navigate }: { screen: Screen; navigate: (screen: Screen) => void }) {
+  return (
+    <nav className="bottom-nav" aria-label="Main navigation">
+      {mainDestinations.map(({ screen: destination, label, icon: Icon }) => (
+        <button
+          key={destination}
+          type="button"
+          className={screen === destination ? "active" : ""}
+          aria-current={screen === destination ? "page" : undefined}
+          onClick={() => navigate(destination)}
+        >
+          <Icon size={19} aria-hidden="true" />
+          <span>{label}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
 
 function AppShell() {
   const [screen, setScreen] = useState<Screen>("leaderboard");
   const [dark, setDark] = useState(() => localStorage.getItem("sp.darkMode") === "true");
   const [notifications, setNotifications] = useState(() => localStorage.getItem("sp.notifications") !== "false");
   const [goal, setGoal] = useState(() => Number(localStorage.getItem("sp.dailyGoalMinutes")) || DEFAULT_GOAL);
-  const [activeId, setActiveId] = useState("study");
-  const [pinnedId, setPinnedId] = useState(() => localStorage.getItem("sp.pinnedId") || "study");
+  const [activeId, setActiveId] = useState("");
+  const [pinnedId, setPinnedId] = useState(() => localStorage.getItem("sp.pinnedId") || "");
   const [lockInPing, setLockInPing] = useState<string | null>(null);
   const [groupVersion, setGroupVersion] = useState(0);
+  const leaderboardRequest = useRef<AbortController | null>(null);
+  const [loadedLeaderboardId, setLoadedLeaderboardId] = useState<string | null>(null);
   const [leaderboardMembers, setLeaderboardMembers] = useState<Member[]>([]);
   const [leaderboardSource, setLeaderboardSource] = useState<DataSource | null>(null);
   const [leaderboardLoading, setLeaderboardLoading] = useState(true);
@@ -265,33 +572,56 @@ function AppShell() {
   const [profile, setProfile] = useState<ApiProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(true);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const activeGroup = groups.find((group) => group.id === activeId) ?? groups[0];
+  const activeGroup = groups.find((group) => group.id === activeId) ?? groups.find((group) => group.id === pinnedId) ?? groups[0];
   useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; localStorage.setItem("sp.darkMode", String(dark)); }, [dark]);
   useEffect(() => { localStorage.setItem("sp.notifications", String(notifications)); }, [notifications]);
   useEffect(() => { localStorage.setItem("sp.dailyGoalMinutes", String(goal)); }, [goal]);
   useEffect(() => { localStorage.setItem("sp.pinnedId", pinnedId); }, [pinnedId]);
   useEffect(() => { if (!lockInPing) return; const timer = window.setTimeout(() => setLockInPing(null), 1800); return () => window.clearTimeout(timer); }, [lockInPing]);
-  const loadLeaderboard = async () => {
+  const activeGroupId = activeGroup?.id;
+  const liveGroup = Boolean(activeGroup?.live);
+  const loadLeaderboard = useCallback(async () => {
+    leaderboardRequest.current?.abort();
+    const request = new AbortController();
+    leaderboardRequest.current = request;
     setLeaderboardLoading(true);
     setLeaderboardError(null);
     try {
-      const response = await fetch("/api/leaderboard", { credentials: "include" });
+      if (!activeGroupId || !liveGroup) {
+        setLeaderboardSource(activeGroupId ? "mock" : null);
+        setLeaderboardMembers([]);
+        return;
+      }
+      const query = new URLSearchParams({ groupId: activeGroupId });
+      const response = await fetch(`/api/leaderboard?${query}`, {
+        credentials: "include", signal: request.signal,
+      });
       const body = await response.json();
-      if (response.ok === false) throw new Error(body.error || "Could not load today’s leaderboard");
+      if (request.signal.aborted) return;
+      if (!response.ok) throw new Error(body.error || "Could not load today’s leaderboard");
       if (!Array.isArray(body.members)) throw new Error("Leaderboard response was invalid");
-      setLeaderboardSource(body.source === "supabase" ? "supabase" : "mock");
+      setLeaderboardSource("supabase");
       setLeaderboardMembers(mapApiMembers(body.members));
     } catch (error) {
-      setLeaderboardError(error instanceof Error ? error.message : "Could not load today’s leaderboard");
+      if (!request.signal.aborted) setLeaderboardError(describeError(error, "Could not load today’s leaderboard"));
     } finally {
-      setLeaderboardLoading(false);
+      if (!request.signal.aborted) {
+        setLoadedLeaderboardId(activeGroupId ?? null);
+        setLeaderboardLoading(false);
+      }
     }
-  };
+  }, [activeGroupId, liveGroup]);
+  useEffect(() => {
+    void loadLeaderboard();
+    return () => leaderboardRequest.current?.abort();
+  }, [loadLeaderboard]);
   const loadStats = async () => {
     setStatsLoading(true);
     setStatsError(null);
     try {
-      const response = await fetch("/api/my-stats", { credentials: "include" });
+      const currentDate = new Date();
+      const localDate = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, "0")}-${String(currentDate.getDate()).padStart(2, "0")}`;
+      const response = await fetch(`/api/my-stats?date=${localDate}`, { credentials: "include" });
       const body = await response.json();
       if (response.ok === false) throw new Error(body.error || "Could not load your stats");
       if (!body.metrics || !Array.isArray(body.dayMins) || !Array.isArray(body.apps)) throw new Error("Stats response was invalid");
@@ -353,22 +683,36 @@ function AppShell() {
   };
   useEffect(() => { void loadSettings(); }, []);
   useEffect(() => { void loadProfile(); }, []);
-  useEffect(() => { void loadLeaderboard(); void loadStats(); }, []);
+  useEffect(() => { void loadStats(); }, []);
   const persistGroups = () => localStorage.setItem(GROUP_STORAGE_KEY, JSON.stringify(groups));
-  const reset = () => { setDark(false); setNotifications(true); setGoal(DEFAULT_GOAL); setActiveId("study"); setPinnedId("study"); localStorage.removeItem("sp.customGroups"); localStorage.removeItem(GROUP_STORAGE_KEY); localStorage.removeItem("sp.darkMode"); localStorage.removeItem("sp.notifications"); localStorage.removeItem("sp.dailyGoalMinutes"); groups = [{ id: "study", name: "Study Squad", note: "Your focused friends", code: "STUDY42", adminId: CURRENT_USER_ID }, { id: "roomies", name: "Roomies", note: "Less scroll, more hangs", code: "ROOMIES", adminId: CURRENT_USER_ID }, { id: "book", name: "Book Club", note: "Read more together", code: "BOOKCLUB", adminId: CURRENT_USER_ID }]; setGroupVersion((version) => version + 1); };
+  const reset = () => { setDark(false); setNotifications(true); setGoal(DEFAULT_GOAL); setActiveId(""); setPinnedId(""); localStorage.removeItem("sp.customGroups"); localStorage.removeItem(GROUP_STORAGE_KEY); localStorage.removeItem("sp.darkMode"); localStorage.removeItem("sp.notifications"); localStorage.removeItem("sp.dailyGoalMinutes"); groups = []; setGroupVersion((version) => version + 1); };
   const toGroup = (value: { id: string; name: string; inviteCode: string; createdBy: string; role?: "owner" | "member"; memberCount?: number; members?: Array<{ name: string; initials: string; avatar: string; you: boolean; role?: "owner" | "member" }> }): Group => ({ id: value.id, name: value.name, note: `${value.memberCount || 1} member${value.memberCount === 1 ? "" : "s"}`, code: value.inviteCode, adminId: value.createdBy, role: value.role, memberCount: value.memberCount, live: true, members: value.members?.map((member) => ({ name: member.name, minutes: 0, app: "Not synced", trend: "same", delta: 0, tone: toTone(member.avatar), you: member.you, role: member.role })) });
-  const loadGroups = useCallback(async () => { try { const response = await fetch("/api/groups", { credentials: "include" }); const body = await response.json(); if (!response.ok || body.source !== "supabase" || !Array.isArray(body.groups) || !body.groups.length) return; groups = body.groups.map(toGroup); setActiveId((current) => groups.some((group) => group.id === current) ? current : groups[0].id); setPinnedId((current) => groups.some((group) => group.id === current) ? current : groups[0].id); setGroupVersion((version) => version + 1); } catch { /* keep the local demo groups available offline */ } }, []);
-  useEffect(() => { try { const savedGroups = JSON.parse(localStorage.getItem(GROUP_STORAGE_KEY) || "null") as Group[] | null; if (Array.isArray(savedGroups) && savedGroups.length) groups = savedGroups.map((group) => ({ ...group, adminId: group.adminId || CURRENT_USER_ID })); readCustomGroups().forEach(({ group, members }) => { if (!groups.some((candidate) => candidate.id === group.id)) { groups = [...groups, { ...group, adminId: group.adminId || CURRENT_USER_ID }]; memberSets[group.id] = members; } }); setGroupVersion((version) => version + 1); void loadGroups(); } catch { /* ignore invalid local demo data */ } }, [loadGroups]);
+  const loadGroups = useCallback(async () => { try { const response = await fetch("/api/groups", { credentials: "include" }); const body = await response.json(); if (!response.ok || body.source !== "supabase" || !Array.isArray(body.groups)) return; groups = body.groups.map(toGroup); setActiveId((current) => groups.some((group) => group.id === current) ? current : ""); setPinnedId((current) => groups.some((group) => group.id === current) ? current : groups[0]?.id || ""); setGroupVersion((version) => version + 1); } catch { /* keep groups empty until the API is available */ } }, []);
+  useEffect(() => { try { const savedGroups = JSON.parse(localStorage.getItem(GROUP_STORAGE_KEY) || "null") as Group[] | null; if (Array.isArray(savedGroups) && savedGroups.length) groups = savedGroups.filter((group) => group.live).map((group) => ({ ...group, adminId: group.adminId || CURRENT_USER_ID })); readCustomGroups().filter(({ group }) => group.live).forEach(({ group, members }) => { if (!groups.some((candidate) => candidate.id === group.id)) { groups = [...groups, { ...group, adminId: group.adminId || CURRENT_USER_ID }]; memberSets[group.id] = members; } }); setGroupVersion((version) => version + 1); void loadGroups(); } catch { /* ignore invalid local group data */ } }, [loadGroups]);
   const localCreateGroup = (name: string): Group => { const id = `custom-${Date.now()}`; const newGroup: Group = { id, name, note: "Your new screen-time pact", code: `PACT${Math.floor(1000 + Math.random() * 9000)}`, adminId: CURRENT_USER_ID, role: "owner", memberCount: 1 }; const members = [{ name: "You", minutes: 0, app: "None", trend: "same" as const, delta: 0, tone: "blue" as Tone, you: true }]; groups = [...groups, newGroup]; memberSets[id] = members; persistGroups(); localStorage.setItem("sp.customGroups", JSON.stringify([...readCustomGroups(), { group: newGroup, members }])); setGroupVersion((version) => version + 1); setActiveId(id); setPinnedId(id); return newGroup; };
   const createGroup = async (name: string): Promise<GroupActionResult> => { const validation = validateGroupName(name); if (!validation.ok) return validation; try { const response = await fetch("/api/groups", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", ...csrfHeaders() }, body: JSON.stringify({ name: validation.name }) }); const body = await response.json(); if (response.ok && body.source === "supabase") { const created = toGroup(body.group); groups = [...groups, created]; setGroupVersion((version) => version + 1); setActiveId(created.id); setPinnedId(created.id); return { ok: true, group: created }; } if (response.status !== 503) return { ok: false, error: body.error || "Could not create group" }; } catch { /* use local demo fallback */ } return { ok: true, group: localCreateGroup(validation.name) }; };
   const onJoinGroup = async (code: string): Promise<GroupActionResult> => { try { const response = await fetch("/api/groups/join", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", ...csrfHeaders() }, body: JSON.stringify({ inviteCode: code }) }); const body = await response.json(); if (response.ok && body.source === "supabase") { const joined = toGroup(body.group); groups = groups.some((candidate) => candidate.id === joined.id) ? groups : [...groups, joined]; setGroupVersion((version) => version + 1); return { ok: true, group: joined }; } if (response.status !== 503) return { ok: false, error: body.error || "Could not join group" }; } catch { /* use local demo fallback */ } const found = groups.find((candidate) => candidate.code === code); return found ? { ok: true, group: found } : { ok: false, error: "We couldn’t find that group." }; };
   const renameGroup = async (groupId: string, rawName: string): Promise<GroupActionResult> => { const validation = validateGroupName(rawName); if (!validation.ok) return validation; const group = groups.find((candidate) => candidate.id === groupId); if (!group) return { ok: false, error: "Group not found." }; try { const response = await fetch(`/api/groups/${groupId}`, { method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json", ...csrfHeaders() }, body: JSON.stringify({ name: validation.name }) }); const body = await response.json(); if (response.ok && body.source === "supabase") { const updated = toGroup(body.group); groups = groups.map((candidate) => candidate.id === groupId ? { ...candidate, ...updated } : candidate); setGroupVersion((version) => version + 1); return { ok: true, group: updated }; } if (response.status !== 503) return { ok: false, error: body.error || "Could not rename group" }; } catch { /* use local demo fallback */ } if (group.adminId !== CURRENT_USER_ID) return { ok: false, error: "Only the admin can rename this group." }; const updated = { ...group, name: validation.name }; groups = groups.map((candidate) => candidate.id === groupId ? updated : candidate); persistGroups(); setGroupVersion((version) => version + 1); return { ok: true, group: updated }; };
-  const leaveGroup = async (): Promise<GroupActionResult> => { if (groups.length <= 1) return { ok: false, error: "You must keep at least one group." }; try { const response = await fetch(`/api/groups/${activeGroup.id}/membership`, { method: "DELETE", credentials: "include", headers: csrfHeaders() }); const body = await response.json(); if (response.ok && body.source === "supabase") { groups = groups.filter((candidate) => candidate.id !== activeGroup.id); setGroupVersion((version) => version + 1); const next = groups[0]; setActiveId(next.id); setPinnedId(next.id); return { ok: true, group: next }; } if (response.status !== 503) return { ok: false, error: body.error || "Could not leave group" }; } catch { /* use local demo fallback */ } const remaining = groups.filter((candidate) => candidate.id !== activeGroup.id); groups = remaining; delete memberSets[activeGroup.id]; persistGroups(); localStorage.setItem("sp.customGroups", JSON.stringify(readCustomGroups().filter((entry) => entry.group.id !== activeGroup.id))); setGroupVersion((version) => version + 1); setActiveId(remaining[0].id); setPinnedId(remaining[0].id); return { ok: true, group: remaining[0] }; };
+  const leaveGroup = async (): Promise<GroupActionResult> => { if (!activeGroup) return { ok: false, error: "No group is selected." }; try { const response = await fetch(`/api/groups/${activeGroup.id}/membership`, { method: "DELETE", credentials: "include", headers: csrfHeaders() }); const body = await response.json(); if (response.ok && body.source === "supabase") { groups = groups.filter((candidate) => candidate.id !== activeGroup.id); setGroupVersion((version) => version + 1); const next = groups[0]; setActiveId(next?.id || ""); setPinnedId(next?.id || ""); return { ok: true, group: next }; } if (activeGroup.live || response.status !== 503) return { ok: false, error: body.error || "Could not leave group" }; } catch (error) { if (activeGroup.live) return { ok: false, error: describeError(error, "Could not leave group.") }; } const remaining = groups.filter((candidate) => candidate.id !== activeGroup.id); groups = remaining; delete memberSets[activeGroup.id]; persistGroups(); localStorage.setItem("sp.customGroups", JSON.stringify(readCustomGroups().filter((entry) => entry.group.id !== activeGroup.id))); setGroupVersion((version) => version + 1); setActiveId(remaining[0]?.id || ""); setPinnedId(remaining[0]?.id || ""); return { ok: true, group: remaining[0] }; };
   const handleLockIn = () => { const random = LOCK_IN_PHRASES[Math.floor(Math.random() * LOCK_IN_PHRASES.length)]; setLockInPing(random); };
-  const logout = async () => { try { await fetch("/api/auth/logout", { method: "POST", credentials: "include", headers: csrfHeaders() }); } finally { window.location.reload(); } };
-  const navigate = (next: Screen) => { setScreen(next); window.scrollTo({ top: 0 }); };
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const logout = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST", credentials: "include", headers: csrfHeaders() });
+      if (!response.ok) throw new Error("Could not sign out. Try again.");
+      window.location.reload();
+    } catch {
+      setSignOutError("Could not sign out. Check your connection and try again.");
+      setSigningOut(false);
+    }
+  };
+  const navigate = (next: Screen) => { setScreen(next); if (next === "stats") void loadStats(); window.scrollTo({ top: 0 }); };
   const online = useOnlineStatus();
-  return <div className="app"><div className="phone-shell"><Header navigate={navigate} />{!online && <div className="offline-banner" role="status"><WifiOff size={15} /> You’re offline. Changes can’t be saved.</div>}<main>{screen === "leaderboard" && <Leaderboard members={leaderboardMembers} source={leaderboardSource} loading={leaderboardLoading} error={leaderboardError} onRetry={loadLeaderboard} pinnedId={pinnedId} onPin={setPinnedId} lockInPing={lockInPing} onLockIn={handleLockIn} onGoStats={() => navigate("stats")} />}{screen === "stats" && <Stats stats={stats ?? { metrics: { today: "0m", weeklyAvg: "0m", groupRank: "-", bestDay: "0m" }, dayMins: [], apps: [], source: "mock" }} goal={goal} loading={statsLoading} error={statsError} onRetry={loadStats} />}{screen === "group" && <GroupSettings group={activeGroup} pinnedId={pinnedId} onSelect={setActiveId} onPin={setPinnedId} onCreate={createGroup} onJoin={onJoinGroup} onLeave={leaveGroup} onRename={renameGroup} />}{screen === "profile" && <Profile goal={goal} navigate={navigate} profile={profile} loading={profileLoading} error={profileError} />}{screen === "settings" && <SettingsPanel dark={dark} setDark={(value) => { void persistSettings({ darkMode: value }); }} notifications={notifications} setNotifications={(value) => { void persistSettings({ notifications: value }); }} goal={goal} setGoal={(value) => { void persistSettings({ dailyGoalMinutes: value }); }} onReset={reset} onLogout={() => { void logout(); }} apiError={settingsError} saving={settingsSaving} />}</main><BottomNav screen={screen} navigate={navigate} /></div></div>;
+  return <div className="app"><div className="phone-shell"><Header navigate={navigate} />{!online && <div className="offline-banner" role="status"><WifiOff size={15} /> You’re offline. Changes can’t be saved.</div>}<main>{screen === "leaderboard" && <Leaderboard members={leaderboardMembers} source={leaderboardSource} loading={leaderboardLoading || loadedLeaderboardId !== (activeGroupId ?? null)} error={leaderboardError} onRetry={loadLeaderboard} groupName={activeGroup?.name} lockInPing={lockInPing} onLockIn={handleLockIn} onGoStats={() => navigate("stats")} onGoGroups={() => navigate("group")} />}{screen === "stats" && <Stats stats={stats ?? { metrics: { today: "0m", weeklyAvg: "0m", groupRank: "-", bestDay: "0m" }, dayMins: [], apps: [], source: "mock" }} goal={goal} loading={statsLoading} error={statsError} onRetry={loadStats} onUpload={() => { void loadStats(); void loadLeaderboard(); }} />}{screen === "group" && <GroupSettings group={activeGroup} pinnedId={pinnedId} onSelect={setActiveId} onPin={setPinnedId} onCreate={createGroup} onJoin={onJoinGroup} onLeave={leaveGroup} onRename={renameGroup} />}{screen === "profile" && <Profile goal={goal} navigate={navigate} profile={profile} loading={profileLoading} error={profileError} onRetry={() => void loadProfile()} />}{screen === "settings" && <SettingsPanel dark={dark} setDark={(value) => { void persistSettings({ darkMode: value }); }} notifications={notifications} setNotifications={(value) => { void persistSettings({ notifications: value }); }} goal={goal} setGoal={(value) => { void persistSettings({ dailyGoalMinutes: value }); }} onReset={reset} onLogout={() => { void logout(); }} apiError={settingsError} saving={settingsSaving} signingOut={signingOut} signOutError={signOutError} />}</main><BottomNav screen={screen} navigate={navigate} /></div></div>;
 }
 
 function AuthGate({ children }: { children: React.ReactNode }) {
@@ -391,7 +735,10 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     }
     fetch("/api/auth/session", { credentials: "include" })
       .then((response) => response.json())
-      .then((session) => setAuthenticated(Boolean(session.authenticated)))
+      .then((session) => {
+        setActiveCsrfToken(session.csrfToken);
+        setAuthenticated(Boolean(session.authenticated));
+      })
       .catch(() => setAuthenticated(false))
       .finally(() => setChecked(true));
   }, [recovery]);
@@ -463,6 +810,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || "Authentication failed");
+      setActiveCsrfToken(body.csrfToken);
       setAuthenticated(true);
     } catch (authError) {
       setError(authError instanceof Error ? authError.message : "Authentication failed");

@@ -4,7 +4,7 @@ import { toast } from "@/hooks/use-toast";
 import { useNavigate } from "react-router-dom";
 
 const MIN_GOAL_MINUTES = 30;
-const MAX_GOAL_MINUTES = 960;
+const MAX_GOAL_MINUTES = 1440;
 const GOAL_STEP_MINUTES = 15;
 const DEFAULT_GOAL_MINUTES = 180;
 

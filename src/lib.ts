@@ -1,6 +1,6 @@
 export const DEFAULT_GOAL = 150;
-export const GOAL_MIN = 60;
-export const GOAL_MAX = 360;
+export const GOAL_MIN = 30;
+export const GOAL_MAX = 1440;
 export const GOAL_STEP = 15;
 
 export function validateGroupName(raw: string) {

@@ -228,7 +228,7 @@ app.use(
   })
 );
 
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
   if (req.path === "/api/auth/session") {
     req.session.csrfToken = req.session.csrfToken || createCsrfToken();
     setCsrfCookie(res, req.session.csrfToken);
@@ -236,8 +236,11 @@ app.use((req, res, next) => {
 
   const isStateChanging = !["GET", "HEAD", "OPTIONS"].includes(req.method);
   const hasSessionUser = Boolean(req.session?.user?.id);
+  if (isStateChanging && hasSessionUser && extractDeviceToken(req)) {
+    req.deviceOwner = await resolveDeviceFromRequest(req);
+  }
   const csrfToken = req.headers["x-csrf-token"];
-  if (isStateChanging && hasSessionUser && (typeof csrfToken !== "string" || csrfToken !== req.session.csrfToken)) {
+  if (isStateChanging && hasSessionUser && !req.deviceOwner && (typeof csrfToken !== "string" || csrfToken !== req.session.csrfToken)) {
     return res.status(403).json({ error: "CSRF token missing or invalid" });
   }
 
@@ -516,7 +519,7 @@ function normalizeGroupName(value) {
 }
 
 async function resolveDeviceOwner(req) {
-  const tokenDevice = await resolveDeviceFromRequest(req);
+  const tokenDevice = req.deviceOwner || await resolveDeviceFromRequest(req);
   if (tokenDevice?.ownerKey) {
     return {
       key: tokenDevice.ownerKey,
@@ -551,7 +554,7 @@ async function resolveDeviceOwner(req) {
 // ─── Routes ────────────────────────────────────────────────────────────────
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true });
+  res.json({ ok: true, supabase: Boolean(supabaseAdmin), timestamp: new Date().toISOString() });
 });
 
 app.post("/api/auth/login", loginLimiter, async (req, res) => {
@@ -583,7 +586,7 @@ app.post("/api/auth/login", loginLimiter, async (req, res) => {
           return res.status(500).json({ error: "Session save error" });
         }
         setCsrfCookie(res, req.session.csrfToken);
-        return res.json({ user: req.session.user, mode });
+        return res.json({ user: req.session.user, mode, csrfToken: req.session.csrfToken });
       });
     });
   };
@@ -665,7 +668,7 @@ app.post("/api/auth/signup", loginLimiter, async (req, res) => {
         return res.status(500).json({ error: "Session save error" });
       }
       setCsrfCookie(res, req.session.csrfToken);
-      return res.status(201).json({ user: req.session.user, mode: "account" });
+      return res.status(201).json({ user: req.session.user, mode: "account", csrfToken: req.session.csrfToken });
     });
   });
 });
@@ -854,7 +857,31 @@ app.delete("/api/groups/:groupId/membership", requireAuth, async (req, res) => {
   const { data: membership, error: membershipError } = await supabaseAdmin.from("group_members").select("role").eq("group_id", req.params.groupId).eq("user_id", req.authUser.id).maybeSingle();
   if (membershipError) return res.status(500).json({ error: membershipError.message });
   if (!membership) return res.status(404).json({ error: "Group membership not found" });
-  if (membership.role === "owner") return res.status(409).json({ error: "The group owner cannot leave the group" });
+
+  if (membership.role === "owner") {
+    const { data: successor, error: successorError } = await supabaseAdmin
+      .from("group_members")
+      .select("user_id")
+      .eq("group_id", req.params.groupId)
+      .neq("user_id", req.authUser.id)
+      .order("joined_at", { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    if (successorError) return res.status(500).json({ error: successorError.message });
+
+    if (!successor) {
+      const { error: deleteGroupError } = await supabaseAdmin.from("groups").delete().eq("id", req.params.groupId);
+      if (deleteGroupError) return res.status(500).json({ error: deleteGroupError.message });
+      return res.json({ source: "supabase", ok: true, groupDeleted: true });
+    }
+
+    const { error: transferError } = await supabaseAdmin
+      .from("group_members")
+      .update({ role: "owner" })
+      .eq("group_id", req.params.groupId)
+      .eq("user_id", successor.user_id);
+    if (transferError) return res.status(500).json({ error: transferError.message });
+  }
 
   const { error } = await supabaseAdmin.from("group_members").delete().eq("group_id", req.params.groupId).eq("user_id", req.authUser.id);
   if (error) return res.status(500).json({ error: error.message });
@@ -865,6 +892,7 @@ app.get("/api/auth/session", (req, res) => {
   res.json({
     authenticated: Boolean(req.session?.user),
     user: req.session?.user || null,
+    csrfToken: req.session?.csrfToken || null,
   });
 });
 
@@ -1310,17 +1338,40 @@ app.post("/api/devices/pairing-code", async (req, res) => {
   });
 });
 
-app.get("/api/leaderboard", async (req, res) => {
+app.get("/api/leaderboard", requireAuth, async (req, res) => {
+  const groupId = req.query.groupId;
+  if (typeof groupId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(groupId)) {
+    return res.status(400).json({ error: "Choose a valid group." });
+  }
+
   const date = req.query.date || new Date().toISOString().slice(0, 10);
 
-  if (!supabaseAdmin) {
-    return res.json({ source: "mock", date, members: mockMembers });
+  if (!supabaseAdmin) return res.status(503).json({ error: "Live leaderboard data requires Supabase to be configured" });
+
+  const { data: membership, error: membershipError } = await supabaseAdmin
+    .from("group_members")
+    .select("user_id")
+    .eq("group_id", groupId)
+    .eq("user_id", req.authUser.id)
+    .maybeSingle();
+  if (membershipError) return res.status(500).json({ error: "Could not check group membership." });
+  if (!membership) return res.status(403).json({ error: "You are not a member of this group." });
+
+  const { data: groupMembers, error: groupError } = await supabaseAdmin
+    .from("group_members")
+    .select("user_id")
+    .eq("group_id", groupId);
+  if (groupError) return res.status(500).json({ error: "Could not load group members." });
+  const memberIds = groupMembers.map((member) => member.user_id);
+  if (!memberIds.includes(req.authUser.id)) {
+    return res.status(403).json({ error: "You are not a member of this group." });
   }
 
   const { data, error } = await supabaseAdmin
     .from("leaderboard_daily")
-    .select("display_name, initials, avatar_color, total_minutes, top_app_name, top_app_icon, delta_minutes, is_you")
+    .select("user_id, display_name, initials, avatar_color, total_minutes, top_app_name, top_app_icon, delta_minutes")
     .eq("date", date)
+    .in("user_id", memberIds)
     .order("total_minutes", { ascending: true });
 
   if (error) return res.status(500).json({ error: error.message });
@@ -1333,7 +1384,7 @@ app.get("/api/leaderboard", async (req, res) => {
     app: row.top_app_name,
     appIcon: row.top_app_icon,
     delta: row.delta_minutes,
-    you: Boolean(row.is_you),
+    you: row.user_id === req.authUser.id,
   }));
 
   return res.json({ source: "supabase", date, members });
@@ -1342,30 +1393,12 @@ app.get("/api/leaderboard", async (req, res) => {
 app.get("/api/my-stats", requireAuth, async (req, res) => {
   const userId = req.authUser.id;
 
-  if (!supabaseAdmin) {
-    const totalAppMins = mockApps.reduce((sum, appRow) => sum + appRow.mins, 0);
-    const avgDay = Math.round(mockDayMins.reduce((sum, day) => sum + day, 0) / mockDayMins.length);
+  if (!supabaseAdmin) return res.status(503).json({ error: "Live usage data requires Supabase to be configured" });
 
-    return res.json({
-      source: "mock",
-      metrics: {
-        today: "2h 38m",
-        weeklyAvg: toHhMm(avgDay),
-        groupRank: "#3",
-        bestDay: "1h 05m",
-      },
-      apps: mockApps.map((row) => ({
-        ...row,
-        percent: Math.round((row.mins / totalAppMins) * 100),
-      })),
-      weekDays: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-      dayMins: mockDayMins,
-    });
-  }
-
-  const today = new Date().toISOString().slice(0, 10);
-  const weekStart = new Date();
-  weekStart.setDate(weekStart.getDate() - 6);
+  const today = req.query.date ? dateOnly(req.query.date) : dateOnly(new Date());
+  if (!today) return res.status(400).json({ error: "date must be a valid date" });
+  const weekStart = new Date(`${today}T00:00:00.000Z`);
+  weekStart.setUTCDate(weekStart.getUTCDate() - 6);
   const weekStartIso = weekStart.toISOString().slice(0, 10);
 
   const [todayUsage, appsUsage, weekUsage] = await Promise.all([
@@ -1495,8 +1528,8 @@ app.put("/api/settings", requireAuth, async (req, res) => {
     return res.status(400).json({ error: "notifications and darkMode must be boolean" });
   }
 
-  if (!Number.isInteger(dailyGoalMinutes) || dailyGoalMinutes < 30 || dailyGoalMinutes > 960) {
-    return res.status(400).json({ error: "dailyGoalMinutes must be an integer between 30 and 960" });
+  if (!Number.isInteger(dailyGoalMinutes) || dailyGoalMinutes < 30 || dailyGoalMinutes > 1440) {
+    return res.status(400).json({ error: "dailyGoalMinutes must be an integer between 30 and 1440" });
   }
 
   if (!supabaseAdmin) {
@@ -1660,6 +1693,75 @@ app.post("/api/privacy/request", privacyLimiter, requireAuth, async (req, res) =
       note: data.note,
       createdAt: data.created_at,
     },
+  });
+});
+
+app.get("/api/privacy/export", requireAuth, async (req, res) => {
+  if (!supabaseAdmin) return res.status(503).json({ error: "Data export requires Supabase to be configured" });
+
+  const userId = req.authUser.id;
+  const [profile, settings, dailyUsage, appUsage, achievements, devices, requests] = await Promise.all([
+    supabaseAdmin.from("profiles").select("display_name, initials, avatar_color, member_since, groups_count, rank, avg_daily_minutes, created_at").eq("id", userId).maybeSingle(),
+    supabaseAdmin.from("user_settings").select("notifications, dark_mode, daily_goal_minutes, updated_at").eq("user_id", userId).maybeSingle(),
+    supabaseAdmin.from("daily_usage").select("date, total_minutes, delta_minutes, rank, created_at").eq("user_id", userId).order("date", { ascending: false }),
+    supabaseAdmin.from("app_usage").select("date, app_name, app_icon, minutes, color, created_at").eq("user_id", userId).order("date", { ascending: false }),
+    supabaseAdmin.from("achievements").select("sort_order, icon, label, value, color, created_at").eq("user_id", userId).order("sort_order", { ascending: true }),
+    supabaseAdmin.from("devices").select("id, device_name, platform, permission_status, permission_updated_at, created_at, last_synced_at, revoked_at").eq("user_id", userId),
+    supabaseAdmin.from("privacy_requests").select("id, request_type, status, note, created_at, resolved_at").eq("user_id", userId).order("created_at", { ascending: false }),
+  ]);
+
+  const failure = [profile, settings, dailyUsage, appUsage, achievements, devices, requests].find((result) => result.error);
+  if (failure?.error) return res.status(500).json({ error: failure.error.message });
+
+  res.setHeader("Content-Disposition", `attachment; filename="screenpact-data-${userId}.json"`);
+  return res.json({
+    exportedAt: new Date().toISOString(),
+    account: { id: userId, email: req.authUser.email || null, profile: profile.data },
+    settings: settings.data,
+    dailyUsage: dailyUsage.data || [],
+    appUsage: appUsage.data || [],
+    achievements: achievements.data || [],
+    devices: devices.data || [],
+    privacyRequests: requests.data || [],
+  });
+});
+
+app.post("/api/privacy/delete", privacyLimiter, requireAuth, async (req, res) => {
+  if (!supabaseAdmin) return res.status(503).json({ error: "Account deletion requires Supabase to be configured" });
+  if (req.body?.confirm !== "DELETE") return res.status(400).json({ error: "Type DELETE to confirm account deletion" });
+
+  const userId = req.authUser.id;
+  const { data: devices, error: devicesError } = await supabaseAdmin.from("devices").select("id").eq("user_id", userId);
+  if (devicesError) return res.status(500).json({ error: devicesError.message });
+
+  const deviceIds = (devices || []).map((device) => device.id);
+  if (deviceIds.length) {
+    const { error } = await supabaseAdmin.from("device_sync_logs").delete().in("device_id", deviceIds);
+    if (error) return res.status(500).json({ error: error.message });
+  }
+
+  for (const [table, column] of [
+    ["app_usage", "user_id"],
+    ["daily_usage", "user_id"],
+    ["leaderboard_daily", "user_id"],
+    ["achievements", "user_id"],
+    ["user_settings", "user_id"],
+    ["devices", "user_id"],
+    ["device_pairing_codes", "user_id"],
+    ["group_members", "user_id"],
+    ["privacy_requests", "user_id"],
+    ["profiles", "id"],
+  ]) {
+    const { error } = await supabaseAdmin.from(table).delete().eq(column, userId);
+    if (error) return res.status(500).json({ error: error.message });
+  }
+
+  const { error: authError } = await supabaseAdmin.auth.admin.deleteUser(userId);
+  if (authError) return res.status(500).json({ error: authError.message });
+
+  return req.session.destroy(() => {
+    res.clearCookie("screenpact.sid");
+    return res.json({ ok: true });
   });
 });
 

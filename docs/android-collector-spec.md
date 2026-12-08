@@ -45,7 +45,7 @@ Auth header for collector:
 7. Send `/api/usage/sync`.
 8. Send `/api/devices/:deviceId/sync-heartbeat`.
 9. Persist transient sync failures and expose the next retry time to the app.
-10. Repeat on schedule (WorkManager), with retry/backoff on failure.
+10. Repeat every six hours with WorkManager, network constraints, and retry/backoff on failure.
 
 ## Data mapping rules
 
@@ -71,10 +71,10 @@ Auth header for collector:
 
 - [x] Android module requests Usage Access permission (native plugin method + settings deep link)
 - [x] Pairing code consume implemented on Android (native plugin method)
-- [x] Secure token storage (SharedPreferences skeleton)
+- [x] Secure token storage (Android Keystore-backed AES-GCM credentials)
 - [x] Daily summary extraction from UsageStats (native plugin method)
 - [x] `/api/usage/sync` call with device token (native plugin method)
-- [x] heartbeat endpoint call (native plugin method)
+- [x] heartbeat endpoint call after manual and scheduled sync
 - [x] Persisted pending sync with capped retry/backoff state
-- [ ] WorkManager background retry
+- [x] WorkManager background retry and six-hour schedule
 - [ ] basic crash + sync logging

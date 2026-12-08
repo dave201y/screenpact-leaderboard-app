@@ -5,7 +5,8 @@ const config: CapacitorConfig = {
   appName: "ScreenPact",
   webDir: "dist",
   server: {
-    androidScheme: "https",
+    url: "http://127.0.0.1:8443",
+    cleartext: true,
   },
 };
 

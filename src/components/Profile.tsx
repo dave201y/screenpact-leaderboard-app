@@ -8,7 +8,7 @@ const DEFAULT_USED_TODAY_MINUTES = 158;
 
 function clampGoalMinutes(value: number) {
   if (!Number.isFinite(value)) return DEFAULT_GOAL_MINUTES;
-  return Math.min(960, Math.max(30, Math.round(value / 15) * 15));
+  return Math.min(1440, Math.max(30, Math.round(value / 15) * 15));
 }
 
 function formatGoalMinutes(minutes: number) {

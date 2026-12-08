@@ -1,8 +1,6 @@
 package com.screenpact.app;
 
 import android.app.AppOpsManager;
-import android.app.usage.UsageStats;
-import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -36,7 +34,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -51,24 +48,40 @@ public class ScreenTimePlugin extends Plugin {
     private static final String KEY_PENDING_SYNC = "pending_sync";
     private static final String KEY_PENDING_SYNC_ATTEMPTS = "pending_sync_attempts";
     private static final String KEY_PENDING_SYNC_RETRY_AT = "pending_sync_retry_at";
-    private static final String DEFAULT_API_BASE_URL = "http://10.0.2.2:8787";
+    private static final String EMULATOR_API_BASE_URL = "http://10.0.2.2:8787";
+    private static final String USB_API_BASE_URL = "http://127.0.0.1:8787";
 
     private SharedPreferences prefs() {
         return getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
+    private String defaultApiBaseUrl() {
+        String fingerprint = Build.FINGERPRINT != null ? Build.FINGERPRINT : "";
+        String model = Build.MODEL != null ? Build.MODEL : "";
+        boolean emulator = fingerprint.startsWith("generic")
+            || fingerprint.startsWith("unknown")
+            || model.contains("google_sdk")
+            || model.contains("Emulator")
+            || model.contains("Android SDK built for");
+        return emulator ? EMULATOR_API_BASE_URL : USB_API_BASE_URL;
+    }
+
     private String apiBaseUrl() {
-        String value = prefs().getString(KEY_API_BASE_URL, DEFAULT_API_BASE_URL);
-        if (value == null || value.trim().isEmpty()) return DEFAULT_API_BASE_URL;
+        String value = prefs().getString(KEY_API_BASE_URL, defaultApiBaseUrl());
+        if (value == null || value.trim().isEmpty()) return defaultApiBaseUrl();
         return value.trim();
     }
 
+    private SecureDeviceStore secureDeviceStore() {
+        return new SecureDeviceStore(getContext());
+    }
+
     private String getDeviceId() {
-        return prefs().getString(KEY_DEVICE_ID, null);
+        return secureDeviceStore().getDeviceId();
     }
 
     private String getDeviceToken() {
-        return prefs().getString(KEY_DEVICE_TOKEN, null);
+        return secureDeviceStore().getDeviceToken();
     }
 
     private void setApiBaseUrlInternal(@NonNull String apiBaseUrl) {
@@ -76,14 +89,11 @@ public class ScreenTimePlugin extends Plugin {
     }
 
     private void setPairingInternal(@NonNull String deviceId, @NonNull String deviceToken) {
-        prefs().edit()
-            .putString(KEY_DEVICE_ID, deviceId)
-            .putString(KEY_DEVICE_TOKEN, deviceToken)
-            .apply();
+        secureDeviceStore().setPairing(deviceId, deviceToken);
     }
 
     private void clearPairingInternal() {
-        prefs().edit().remove(KEY_DEVICE_ID).remove(KEY_DEVICE_TOKEN).apply();
+        secureDeviceStore().clearPairing();
     }
 
     private void clearPendingSync() {
@@ -186,41 +196,30 @@ public class ScreenTimePlugin extends Plugin {
         return response;
     }
 
-    private List<UsageStats> queryUsageStatsToday() {
-        UsageStatsManager usageStatsManager = (UsageStatsManager) getContext().getSystemService(Context.USAGE_STATS_SERVICE);
-        if (usageStatsManager == null) {
-            return Collections.emptyList();
-        }
-
-        long now = System.currentTimeMillis();
+    private long startOfTodayMillis() {
         java.util.Calendar calendar = java.util.Calendar.getInstance();
-        calendar.setTimeInMillis(now);
+        calendar.setTimeInMillis(System.currentTimeMillis());
         calendar.set(java.util.Calendar.HOUR_OF_DAY, 0);
         calendar.set(java.util.Calendar.MINUTE, 0);
         calendar.set(java.util.Calendar.SECOND, 0);
         calendar.set(java.util.Calendar.MILLISECOND, 0);
-        long start = calendar.getTimeInMillis();
-
-        List<UsageStats> stats = usageStatsManager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, now);
-        return stats != null ? stats : Collections.emptyList();
+        return calendar.getTimeInMillis();
     }
 
     private JSONObject buildTodayUsagePayload() throws JSONException {
-        List<UsageStats> stats = queryUsageStatsToday();
-        Map<String, Long> appMs = new HashMap<>();
-
-        for (UsageStats item : stats) {
-            long foregroundMs = item.getTotalTimeInForeground();
-            if (foregroundMs <= 0) continue;
-            String packageName = item.getPackageName();
-            if (packageName == null || packageName.trim().isEmpty()) continue;
-            appMs.put(packageName, appMs.getOrDefault(packageName, 0L) + foregroundMs);
-        }
+        long startOfDay = startOfTodayMillis();
+        long now = System.currentTimeMillis();
+        ScreenTimeUsageCalculator.UsageSummary usage = ScreenTimeUsageCalculator.getTodayForegroundUsage(getContext(), startOfDay, now);
+        Map<String, Long> appMs = usage.foregroundMsByPackage;
 
         List<Map.Entry<String, Long>> sorted = new ArrayList<>(appMs.entrySet());
-        sorted.sort(Comparator.comparingLong(Map.Entry<String, Long>::getValue).reversed());
+        Collections.sort(sorted, new Comparator<Map.Entry<String, Long>>() {
+            @Override
+            public int compare(Map.Entry<String, Long> e1, Map.Entry<String, Long> e2) {
+                return e2.getValue().compareTo(e1.getValue());
+            }
+        });
 
-        int totalMinutes = 0;
         JSONArray apps = new JSONArray();
         int limit = Math.min(8, sorted.size());
 
@@ -228,8 +227,6 @@ public class ScreenTimePlugin extends Plugin {
             Map.Entry<String, Long> entry = sorted.get(i);
             int minutes = (int) Math.round(entry.getValue() / 60000.0);
             if (minutes <= 0) continue;
-            totalMinutes += minutes;
-
             JSONObject row = new JSONObject();
             row.put("name", entry.getKey());
             row.put("icon", "📱");
@@ -237,7 +234,7 @@ public class ScreenTimePlugin extends Plugin {
             apps.put(row);
         }
 
-        if (totalMinutes > 1440) totalMinutes = 1440;
+        int totalMinutes = Math.min((int) Math.round(usage.totalForegroundMs / 60000.0), 1440);
 
         JSONObject topApp = new JSONObject();
         if (apps.length() > 0) {
@@ -294,6 +291,22 @@ public class ScreenTimePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void storePairingCredentials(PluginCall call) {
+        String deviceId = call.getString("deviceId", "").trim();
+        String deviceToken = call.getString("deviceToken", "").trim();
+        if (deviceId.isEmpty() || deviceToken.isEmpty()) {
+            call.reject("deviceId and deviceToken are required");
+            return;
+        }
+
+        setPairingInternal(deviceId, deviceToken);
+        ScreenTimeSyncWorker.schedule(getContext());
+        JSObject result = new JSObject();
+        result.put("paired", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void checkUsageAccess(PluginCall call) {
         JSObject result = new JSObject();
         result.put("granted", hasUsageStatsPermission());
@@ -339,6 +352,7 @@ public class ScreenTimePlugin extends Plugin {
             }
 
             setPairingInternal(deviceId, token);
+            ScreenTimeSyncWorker.schedule(getContext());
 
             JSObject result = new JSObject();
             result.put("deviceId", deviceId);
@@ -427,7 +441,15 @@ public class ScreenTimePlugin extends Plugin {
         } catch (Exception ex) {
             int attempts = prefs().getInt(KEY_PENDING_SYNC_ATTEMPTS, 0) + 1;
             if (isRetryableSyncFailure(ex)) {
-                long nextRetryAt = queuePendingSync(new JSONObject(pending), attempts);
+                JSONObject pendingPayload;
+                try {
+                    pendingPayload = new JSONObject(pending);
+                } catch (JSONException parseError) {
+                    clearPendingSync();
+                    call.reject(parseError.getMessage());
+                    return;
+                }
+                long nextRetryAt = queuePendingSync(pendingPayload, attempts);
                 call.reject(ex.getMessage() + "; next retry at " + nextRetryAt);
                 return;
             }
@@ -447,6 +469,10 @@ public class ScreenTimePlugin extends Plugin {
             JSONObject payload = buildTodayUsagePayload();
             payload.put("date", new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new java.util.Date()));
             JSONObject response = doRequest("POST", "/api/usage/sync", payload, true);
+            try {
+                doRequest("POST", "/api/devices/" + getDeviceId() + "/sync-heartbeat", new JSONObject(), true);
+            } catch (Exception ignored) {
+            }
 
             JSObject result = new JSObject();
             result.put("ok", true);

@@ -15,6 +15,8 @@ type ApiMember = { name: string; initials: string; avatar: string; time: number;
 type ApiProfile = { displayName: string; initials: string; avatar: string; memberSince: string; groupsCount: number; rank: number; avgDailyMinutes: number; achievements: Array<{ icon: string; label: string; value: string; color?: string }>; source?: "mock" | "supabase" };
 type DataSource = "mock" | "supabase";
 
+const offlineDemo = import.meta.env.VITE_SCREENPACT_OFFLINE_DEMO === "true" && Capacitor.isNativePlatform();
+
 const CURRENT_USER_ID = "jamie";
 const GROUP_STORAGE_KEY = "screenpact.groups";
 let groups: Group[] = [];
@@ -42,6 +44,16 @@ const memberSets: Record<string, Member[]> = {
     { name: "Imani", minutes: 142, app: "YouTube", trend: "same", delta: 0, tone: "amber", you: false },
     { name: "Rosa", minutes: 171, app: "TikTok", trend: "up", delta: 26, tone: "teal", you: false },
   ],
+};
+
+const sampleGroup: Group = {
+  id: "study",
+  name: "Study Crew",
+  note: "Sample group",
+  code: "PACTDEMO",
+  adminId: CURRENT_USER_ID,
+  role: "owner",
+  memberCount: memberSets.study.length,
 };
 
 type StoredGroup = { group: Group; members: Member[] };
@@ -129,7 +141,7 @@ function Leaderboard({ members, source, loading, error, onRetry, groupName, lock
   if (loading) return <div className="screen"><div className="group-heading"><div><div className="eyebrow">Live data</div><h1>{groupName || "Today’s leaderboard"}</h1></div><div className="countdown"><Clock3 size={15} /><b>{countdown}</b></div></div><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status" aria-live="polite">{lockInPing}</div>}</div><Card><div className="auth-loading" role="status"><span className="auth-spinner" /> Loading today’s standings...</div></Card></div>;
   if (error) return <div className="screen"><div className="group-heading"><div><div className="eyebrow">Live data unavailable</div><h1>{groupName || "Today’s leaderboard"}</h1></div></div><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status" aria-live="polite">{lockInPing}</div>}</div><Card><div className="notice notice-error" role="alert"><Wifi size={17} /><span>{error}</span></div><Button variant="secondary" onClick={onRetry}>Retry</Button></Card></div>;
   if (!members.length) return <div className="screen"><div className="group-heading"><div><div className="eyebrow">No data yet</div><h1>{groupName || "Today’s leaderboard"}</h1></div><div className="countdown"><Clock3 size={15} /><b>{countdown}</b></div></div><Card><div className="empty-state"><Target size={20} /><h2>{groupName ? "No usage synced yet" : "Find your group"}</h2><p>{groupName ? "Rankings appear after group members sync today’s screen time." : "Create or join a group to see its rankings."}</p><Button onClick={groupName ? onGoStats : onGoGroups}>{groupName ? "Go to My Stats" : "Go to Groups"}</Button></div></Card><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status">{lockInPing}</div>}</div></div>;
-  return <div className="screen"><div className="group-heading"><div><div className="eyebrow">{source === "supabase" ? "Live data" : "Demo data"} · {members.length} members</div><h1>{groupName || "Today’s leaderboard"}</h1></div><div className="countdown"><Clock3 size={15} /><b>{countdown}</b></div></div><div className="group-context"><span>Lower screen time ranks higher</span><button onClick={onGoGroups}>Switch group <ChevronRight size={14} /></button></div><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status" aria-live="polite">{lockInPing}</div>}</div><Card className="winner-card"><div className="winner-label"><Trophy size={16} /> {source === "supabase" ? "Today’s quiet champion" : "Sample quiet champion"}</div><div className="winner-content"><Avatar member={winner} size="xl" online={source === "supabase"} /><div><h2>{winner.you ? "You’re in the lead" : `${winner.name}’s in the lead`}</h2><p>Just {formatMinutes(winner.minutes)} today.</p></div></div><div className="winner-footer"><span>Keep it up, {winner.name}</span><Badge tone="amber"><Flame size={12} /> {source === "supabase" ? "Live ranking" : "Demo ranking"}</Badge></div></Card><div className="section-heading"><div><h2>Today’s standings</h2><p>{source === "supabase" ? "Synced from the ScreenPact API" : "Sample data from the demo API"}</p></div><DataBadge source={source} /></div><div className="leader-list">{members.map((member, index) => <div className={`leader-row ${member.you ? "is-you" : ""}`} key={`${member.name}-${index}`}><strong className="rank">{index + 1}</strong><Avatar member={member} /><div className="member-main"><div className="member-name">{member.name} {member.you && <Badge>You</Badge>}</div><div className="member-app">{member.app} · most used</div></div><div className="member-score"><strong>{formatMinutes(member.minutes)}</strong><span className={`trend trend-${member.trend}`}>{member.trend === "down" ? <ArrowDown size={12} /> : member.trend === "up" ? <ArrowUp size={12} /> : "-"}{member.delta}m</span></div></div>)}</div>{rank > 0 && <div className="encouragement"><Target size={20} /><p><strong>You’re currently #{rank}.</strong><br />A small offline break could move you up.</p></div>}</div>;
+  return <div className="screen"><div className="group-heading"><div><div className="eyebrow">{source === "supabase" ? "Live data" : "Demo data"} · {members.length} members</div><h1>{groupName || "Today’s leaderboard"}</h1></div><div className="countdown"><Clock3 size={15} /><b>{countdown}</b></div></div><div className="group-context"><span>Lower screen time ranks higher</span><button onClick={onGoGroups}>Switch group <ChevronRight size={14} /></button></div><div className="lock-in-row"><Button variant="secondary" icon={<Target size={15} />} onClick={onLockIn}>Lock in</Button>{lockInPing && <div className="lockin-ping" role="status" aria-live="polite">{lockInPing}</div>}</div><Card className="winner-card"><div className="winner-label"><Trophy size={16} /> {source === "supabase" ? "Today’s quiet champion" : "Sample quiet champion"}</div><div className="winner-content"><Avatar member={winner} size="xl" online={source === "supabase"} /><div><h2>{winner.you ? "You’re in the lead" : `${winner.name}’s in the lead`}</h2><p>Just {formatMinutes(winner.minutes)} today.</p></div></div><div className="winner-footer"><span>Keep it up, {winner.name}</span><Badge tone="amber"><Flame size={12} /> {source === "supabase" ? "Live ranking" : "Demo ranking"}</Badge></div></Card><div className="section-heading"><div><h2>Today’s standings</h2><p>{source === "supabase" ? "Synced from the ScreenPact API" : "Sample screen-time data"}</p></div><DataBadge source={source} /></div><div className="leader-list">{members.map((member, index) => <div className={`leader-row ${member.you ? "is-you" : ""}`} key={`${member.name}-${index}`}><strong className="rank">{index + 1}</strong><Avatar member={member} /><div className="member-main"><div className="member-name">{member.name} {member.you && <Badge>You</Badge>}</div><div className="member-app">{member.app} · most used</div></div><div className="member-score"><strong>{formatMinutes(member.minutes)}</strong><span className={`trend trend-${member.trend}`}>{member.trend === "down" ? <ArrowDown size={12} /> : member.trend === "up" ? <ArrowUp size={12} /> : "-"}{member.delta}m</span></div></div>)}</div>{rank > 0 && <div className="encouragement"><Target size={20} /><p><strong>You’re currently #{rank}.</strong><br />A small offline break could move you up.</p></div>}</div>;
 }
 
 function parseMinutes(value: string): number { const hours = Number(value.match(/(\d+)h/)?.[1] || 0); const minutes = Number(value.match(/(\d+)m/)?.[1] || 0); return hours * 60 + minutes; }
@@ -372,7 +384,7 @@ function GroupSettings({ group, pinnedId, onSelect, onPin, onCreate, onJoin, onL
   const [busy, setBusy] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createDraft, setCreateDraft] = useState("");
-  const members = group ? (group.members || memberSets[group.id] || []).filter((member) => group.live || member.you) : [];
+  const members = group ? (group.members || memberSets[group.id] || []).filter((member) => offlineDemo || group.live || member.you) : [];
   const memberTotal = (candidate: Group) => candidate.live ? candidate.members?.length ?? candidate.memberCount ?? 0 : (candidate.members || memberSets[candidate.id] || []).filter((member) => member.you).length;
   const [confirmLeaveId, setConfirmLeaveId] = useState<string | null>(null);
   const dismiss = () => window.setTimeout(() => setNotice(null), 3500);
@@ -589,7 +601,7 @@ function AppShell() {
     try {
       if (!activeGroupId || !liveGroup) {
         setLeaderboardSource(activeGroupId ? "mock" : null);
-        setLeaderboardMembers([]);
+        setLeaderboardMembers(offlineDemo && activeGroupId ? (memberSets[activeGroupId] ?? []) : []);
         return;
       }
       const query = new URLSearchParams({ groupId: activeGroupId });
@@ -619,6 +631,15 @@ function AppShell() {
     setStatsLoading(true);
     setStatsError(null);
     try {
+      if (offlineDemo) {
+        setStats({
+          metrics: { today: "1h 54m", weeklyAvg: "1h 58m", groupRank: "#3", bestDay: "1h 22m" },
+          dayMins: WEEK,
+          apps: [],
+          source: "mock",
+        });
+        return;
+      }
       const currentDate = new Date();
       const localDate = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, "0")}-${String(currentDate.getDate()).padStart(2, "0")}`;
       const response = await fetch(`/api/my-stats?date=${localDate}`, { credentials: "include" });
@@ -633,6 +654,7 @@ function AppShell() {
     }
   };
   const loadSettings = async () => {
+    if (offlineDemo) return;
     try {
       const response = await fetch("/api/settings", { credentials: "include" });
       const body = await response.json();
@@ -651,6 +673,7 @@ function AppShell() {
     setDark(updated.darkMode);
     setNotifications(updated.notifications);
     setGoal(updated.dailyGoalMinutes);
+    if (offlineDemo) return;
     setSettingsSaving(true);
     setSettingsError(null);
     try {
@@ -670,6 +693,13 @@ function AppShell() {
     setProfileLoading(true);
     setProfileError(null);
     try {
+      if (offlineDemo) {
+        setProfile({
+          displayName: "Jamie", initials: "JA", avatar: "blue", memberSince: "",
+          groupsCount: 1, rank: 3, avgDailyMinutes: 118, achievements: [], source: "mock",
+        });
+        return;
+      }
       const response = await fetch("/api/profile", { credentials: "include" });
       const body = await response.json();
       if (response.ok === false) throw new Error(body.error || "Could not load profile");
@@ -685,10 +715,16 @@ function AppShell() {
   useEffect(() => { void loadProfile(); }, []);
   useEffect(() => { void loadStats(); }, []);
   const persistGroups = () => localStorage.setItem(GROUP_STORAGE_KEY, JSON.stringify(groups));
-  const reset = () => { setDark(false); setNotifications(true); setGoal(DEFAULT_GOAL); setActiveId(""); setPinnedId(""); localStorage.removeItem("sp.customGroups"); localStorage.removeItem(GROUP_STORAGE_KEY); localStorage.removeItem("sp.darkMode"); localStorage.removeItem("sp.notifications"); localStorage.removeItem("sp.dailyGoalMinutes"); groups = []; setGroupVersion((version) => version + 1); };
+  const reset = () => { setDark(false); setNotifications(true); setGoal(DEFAULT_GOAL); setActiveId(""); setPinnedId(""); localStorage.removeItem("sp.customGroups"); localStorage.removeItem(GROUP_STORAGE_KEY); localStorage.removeItem("sp.darkMode"); localStorage.removeItem("sp.notifications"); localStorage.removeItem("sp.dailyGoalMinutes"); groups = offlineDemo ? [sampleGroup] : []; setGroupVersion((version) => version + 1); };
   const toGroup = (value: { id: string; name: string; inviteCode: string; createdBy: string; role?: "owner" | "member"; memberCount?: number; members?: Array<{ name: string; initials: string; avatar: string; you: boolean; role?: "owner" | "member" }> }): Group => ({ id: value.id, name: value.name, note: `${value.memberCount || 1} member${value.memberCount === 1 ? "" : "s"}`, code: value.inviteCode, adminId: value.createdBy, role: value.role, memberCount: value.memberCount, live: true, members: value.members?.map((member) => ({ name: member.name, minutes: 0, app: "Not synced", trend: "same", delta: 0, tone: toTone(member.avatar), you: member.you, role: member.role })) });
   const loadGroups = useCallback(async () => { try { const response = await fetch("/api/groups", { credentials: "include" }); const body = await response.json(); if (!response.ok || body.source !== "supabase" || !Array.isArray(body.groups)) return; groups = body.groups.map(toGroup); setActiveId((current) => groups.some((group) => group.id === current) ? current : ""); setPinnedId((current) => groups.some((group) => group.id === current) ? current : groups[0]?.id || ""); setGroupVersion((version) => version + 1); } catch { /* keep groups empty until the API is available */ } }, []);
-  useEffect(() => { try { const savedGroups = JSON.parse(localStorage.getItem(GROUP_STORAGE_KEY) || "null") as Group[] | null; if (Array.isArray(savedGroups) && savedGroups.length) groups = savedGroups.filter((group) => group.live).map((group) => ({ ...group, adminId: group.adminId || CURRENT_USER_ID })); readCustomGroups().filter(({ group }) => group.live).forEach(({ group, members }) => { if (!groups.some((candidate) => candidate.id === group.id)) { groups = [...groups, { ...group, adminId: group.adminId || CURRENT_USER_ID }]; memberSets[group.id] = members; } }); setGroupVersion((version) => version + 1); void loadGroups(); } catch { /* ignore invalid local group data */ } }, [loadGroups]);
+  useEffect(() => {
+    if (offlineDemo) {
+      groups = [sampleGroup];
+      setActiveId(sampleGroup.id);
+      return;
+    }
+    try { const savedGroups = JSON.parse(localStorage.getItem(GROUP_STORAGE_KEY) || "null") as Group[] | null; if (Array.isArray(savedGroups) && savedGroups.length) groups = savedGroups.filter((group) => group.live).map((group) => ({ ...group, adminId: group.adminId || CURRENT_USER_ID })); readCustomGroups().filter(({ group }) => group.live).forEach(({ group, members }) => { if (!groups.some((candidate) => candidate.id === group.id)) { groups = [...groups, { ...group, adminId: group.adminId || CURRENT_USER_ID }]; memberSets[group.id] = members; } }); setGroupVersion((version) => version + 1); void loadGroups(); } catch { /* ignore invalid local group data */ } }, [loadGroups]);
   const localCreateGroup = (name: string): Group => { const id = `custom-${Date.now()}`; const newGroup: Group = { id, name, note: "Your new screen-time pact", code: `PACT${Math.floor(1000 + Math.random() * 9000)}`, adminId: CURRENT_USER_ID, role: "owner", memberCount: 1 }; const members = [{ name: "You", minutes: 0, app: "None", trend: "same" as const, delta: 0, tone: "blue" as Tone, you: true }]; groups = [...groups, newGroup]; memberSets[id] = members; persistGroups(); localStorage.setItem("sp.customGroups", JSON.stringify([...readCustomGroups(), { group: newGroup, members }])); setGroupVersion((version) => version + 1); setActiveId(id); setPinnedId(id); return newGroup; };
   const createGroup = async (name: string): Promise<GroupActionResult> => { const validation = validateGroupName(name); if (!validation.ok) return validation; try { const response = await fetch("/api/groups", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", ...csrfHeaders() }, body: JSON.stringify({ name: validation.name }) }); const body = await response.json(); if (response.ok && body.source === "supabase") { const created = toGroup(body.group); groups = [...groups, created]; setGroupVersion((version) => version + 1); setActiveId(created.id); setPinnedId(created.id); return { ok: true, group: created }; } if (response.status !== 503) return { ok: false, error: body.error || "Could not create group" }; } catch { /* use local demo fallback */ } return { ok: true, group: localCreateGroup(validation.name) }; };
   const onJoinGroup = async (code: string): Promise<GroupActionResult> => { try { const response = await fetch("/api/groups/join", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json", ...csrfHeaders() }, body: JSON.stringify({ inviteCode: code }) }); const body = await response.json(); if (response.ok && body.source === "supabase") { const joined = toGroup(body.group); groups = groups.some((candidate) => candidate.id === joined.id) ? groups : [...groups, joined]; setGroupVersion((version) => version + 1); return { ok: true, group: joined }; } if (response.status !== 503) return { ok: false, error: body.error || "Could not join group" }; } catch { /* use local demo fallback */ } const found = groups.find((candidate) => candidate.code === code); return found ? { ok: true, group: found } : { ok: false, error: "We couldn’t find that group." }; };
@@ -712,7 +748,7 @@ function AppShell() {
   };
   const navigate = (next: Screen) => { setScreen(next); if (next === "stats") void loadStats(); window.scrollTo({ top: 0 }); };
   const online = useOnlineStatus();
-  return <div className="app"><div className="phone-shell"><Header navigate={navigate} />{!online && <div className="offline-banner" role="status"><WifiOff size={15} /> You’re offline. Changes can’t be saved.</div>}<main>{screen === "leaderboard" && <Leaderboard members={leaderboardMembers} source={leaderboardSource} loading={leaderboardLoading || loadedLeaderboardId !== (activeGroupId ?? null)} error={leaderboardError} onRetry={loadLeaderboard} groupName={activeGroup?.name} lockInPing={lockInPing} onLockIn={handleLockIn} onGoStats={() => navigate("stats")} onGoGroups={() => navigate("group")} />}{screen === "stats" && <Stats stats={stats ?? { metrics: { today: "0m", weeklyAvg: "0m", groupRank: "-", bestDay: "0m" }, dayMins: [], apps: [], source: "mock" }} goal={goal} loading={statsLoading} error={statsError} onRetry={loadStats} onUpload={() => { void loadStats(); void loadLeaderboard(); }} />}{screen === "group" && <GroupSettings group={activeGroup} pinnedId={pinnedId} onSelect={setActiveId} onPin={setPinnedId} onCreate={createGroup} onJoin={onJoinGroup} onLeave={leaveGroup} onRename={renameGroup} />}{screen === "profile" && <Profile goal={goal} navigate={navigate} profile={profile} loading={profileLoading} error={profileError} onRetry={() => void loadProfile()} />}{screen === "settings" && <SettingsPanel dark={dark} setDark={(value) => { void persistSettings({ darkMode: value }); }} notifications={notifications} setNotifications={(value) => { void persistSettings({ notifications: value }); }} goal={goal} setGoal={(value) => { void persistSettings({ dailyGoalMinutes: value }); }} onReset={reset} onLogout={() => { void logout(); }} apiError={settingsError} saving={settingsSaving} signingOut={signingOut} signOutError={signOutError} />}</main><BottomNav screen={screen} navigate={navigate} /></div></div>;
+  return <div className="app"><div className="phone-shell"><Header navigate={navigate} />{offlineDemo && <div className="offline-banner" role="status">Offline demo · Sample data</div>}{!offlineDemo && !online && <div className="offline-banner" role="status"><WifiOff size={15} /> You’re offline. Changes can’t be saved.</div>}<main>{screen === "leaderboard" && <Leaderboard members={leaderboardMembers} source={leaderboardSource} loading={leaderboardLoading || loadedLeaderboardId !== (activeGroupId ?? null)} error={leaderboardError} onRetry={loadLeaderboard} groupName={activeGroup?.name} lockInPing={lockInPing} onLockIn={handleLockIn} onGoStats={() => navigate("stats")} onGoGroups={() => navigate("group")} />}{screen === "stats" && <Stats stats={stats ?? { metrics: { today: "0m", weeklyAvg: "0m", groupRank: "-", bestDay: "0m" }, dayMins: [], apps: [], source: "mock" }} goal={goal} loading={statsLoading} error={statsError} onRetry={loadStats} onUpload={() => { void loadStats(); void loadLeaderboard(); }} />}{screen === "group" && <GroupSettings group={activeGroup} pinnedId={pinnedId} onSelect={setActiveId} onPin={setPinnedId} onCreate={createGroup} onJoin={onJoinGroup} onLeave={leaveGroup} onRename={renameGroup} />}{screen === "profile" && <Profile goal={goal} navigate={navigate} profile={profile} loading={profileLoading} error={profileError} onRetry={() => void loadProfile()} />}{screen === "settings" && <SettingsPanel dark={dark} setDark={(value) => { void persistSettings({ darkMode: value }); }} notifications={notifications} setNotifications={(value) => { void persistSettings({ notifications: value }); }} goal={goal} setGoal={(value) => { void persistSettings({ dailyGoalMinutes: value }); }} onReset={reset} onLogout={offlineDemo ? undefined : () => { void logout(); }} apiError={settingsError} saving={settingsSaving} signingOut={signingOut} signOutError={signOutError} />}</main><BottomNav screen={screen} navigate={navigate} /></div></div>;
 }
 
 function AuthGate({ children }: { children: React.ReactNode }) {
@@ -908,5 +944,6 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 }
 
 export default function ScreenPactApp() {
+  if (offlineDemo) return <AppShell />;
   return <AuthGate><AppShell /></AuthGate>;
 }

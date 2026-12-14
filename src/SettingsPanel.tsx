@@ -12,7 +12,7 @@ type Props = {
   goal: number;
   setGoal: (minutes: number) => void;
   onReset: () => void;
-  onLogout: () => void;
+  onLogout?: () => void;
   apiError?: string | null;
   saving?: boolean;
   signingOut?: boolean;
@@ -76,9 +76,9 @@ export default function SettingsPanel({
       <Card className="settings-account">
         <h2>Account</h2>
         {signOutError && <p className="notice notice-error" role="alert">{signOutError}</p>}
-        <Button variant="secondary" block icon={<LogOut size={17} aria-hidden="true" />} disabled={signingOut} onClick={onLogout}>
+        {onLogout && <Button variant="secondary" block icon={<LogOut size={17} aria-hidden="true" />} disabled={signingOut} onClick={onLogout}>
           {signingOut ? "Signing out…" : "Sign out"}
-        </Button>
+        </Button>}
       </Card>
 
       <details className="settings-demo" onToggle={(event) => {
